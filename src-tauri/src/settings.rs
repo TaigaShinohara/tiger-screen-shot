@@ -160,11 +160,11 @@ fn send_tab_command<R: Runtime>(app: &AppHandle<R>, command: &'static str) {
     let Some(window) = action_window(app) else { return };
     let label = window.label().to_string();
     if is_editor_window(&label) {
-        let _ = app.emit_to(label.as_str(), TAB_COMMAND_EVENT, command);
+        let _ = crate::event_key::emit_to(app, label.as_str(), TAB_COMMAND_EVENT, &command);
     } else if command == "close" {
         let _ = window.close();
     } else {
-        let _ = app.emit_to("main", TAB_COMMAND_EVENT, command);
+        let _ = crate::event_key::emit_to(app, "main", TAB_COMMAND_EVENT, &command);
     }
 }
 

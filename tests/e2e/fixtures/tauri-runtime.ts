@@ -335,7 +335,17 @@ export function tauriInitScript(config: TauriMockConfig): string {
    * Used by tests to drive desktop-only push updates (MCP status, panel
    * intents) without a Rust side.
    */
-  state.emitFromBackend = (event, payload) => {
+  // The events the shell seals with its key (src-tauri/src/event_key.rs). A
+  // spec still emits the bare payload; this is where the shell would seal it.
+  const SHELL_KEY = 'e2e-shell-key';
+  const SEALED_EVENTS = new Set([
+    'abs-update-state',
+    'abs-update-flush',
+    'abs-update-check-requested',
+    'abs-tab-command',
+  ]);
+  state.emitFromBackend = (event, rawPayload) => {
+    const payload = SEALED_EVENTS.has(event) ? { k: SHELL_KEY, d: rawPayload } : rawPayload;
     // Not recorded in state.emitted: that list is what the APP sent, and
     // conflating the two would make an assertion about the app's own traffic
     // pass on a message the test itself injected.
@@ -490,6 +500,8 @@ export function tauriInitScript(config: TauriMockConfig): string {
       // -- the app's own Rust commands (src-tauri/src/lib.rs) --------------
       case 'abs_app_ready':
         return null;
+      case 'abs_event_key':
+        return SHELL_KEY;
       case 'abs_get_settings':
         return { show_assistant_window: false, mcp_server_enabled: false, devtools_open: false };
       case 'abs_webview_crash_info':

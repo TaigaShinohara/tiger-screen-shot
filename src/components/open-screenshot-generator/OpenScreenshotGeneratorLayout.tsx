@@ -401,6 +401,7 @@ import { LocalFontNotice } from './LocalFontNotice';
 import { ProjectLoadOverlay } from './ProjectLoadOverlay';
 import packageJson from '../../../package.json';
 import { useToast } from '@/hooks/use-toast';
+import { listenToShell } from '@/lib/shellEvents';
 import { fetchUpdateState, listenUpdateState, listenUpdateFlush, reportEditsWritten } from '@/lib/updates/client';
 import { manualCheckToast } from '@/lib/updates/describe';
 import { useUpdateSchedule } from '@/lib/updates/store';
@@ -7210,9 +7211,10 @@ export function OpenScreenshotGeneratorLayout() {
     let unlisten: (() => void) | undefined;
     (async () => {
       try {
-        const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-        const stop = await getCurrentWebviewWindow().listen<string>(TAB_COMMAND_EVENT, (event) =>
-          tabCommandRef.current(event.payload)
+        const stop = await listenToShell<string>(
+          TAB_COMMAND_EVENT,
+          (command) => tabCommandRef.current(command),
+          'current-window'
         );
         if (disposed) stop();
         else unlisten = stop;
