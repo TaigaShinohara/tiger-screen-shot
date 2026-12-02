@@ -34,6 +34,7 @@
 // follows `active`.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import {
   BarChart3Icon,
   BotIcon,
@@ -131,7 +132,6 @@ import { GrowthRivalReviews } from './GrowthRivalReviews';
 import { Gated, GrowthProvider, StoreImage, type GrowthTab, type GrowthTabOptions, type GrowthView, type OpenProject } from './GrowthShared';
 import { GrowthTimeline } from './GrowthTimeline';
 
-const DESKTOP_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
 
 /** Stands in for the app while there is none, so every screen can draw itself empty. */
 const NO_APP: GrowthApp = { id: '', name: 'Your app', bundleId: '' };
@@ -826,7 +826,7 @@ export function GrowthWorkspace({ active, request, onPublish, onLocalize, onAskA
         <div className="flex flex-wrap items-center gap-2 border-b bg-muted/50 px-4 py-2 text-xs" role="status" data-testid="growth-no-app">
           <span className="min-w-0 flex-1">{appReason}.</span>
           {!desktop ? (
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void openExternal(DESKTOP_URL)}>
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openDesktopDownload()}>
               Get the desktop app
               <ExternalLinkIcon className="ml-1 h-3 w-3" />
             </Button>

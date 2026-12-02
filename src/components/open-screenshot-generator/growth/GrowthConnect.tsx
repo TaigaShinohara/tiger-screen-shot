@@ -9,6 +9,7 @@
 // and the line says what to change to get the rest.
 
 import React, { useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -43,7 +44,6 @@ import { AppStoreCredentialsForm, PlayCredentialsForm } from '../publish/StoreCr
 import { AppleAdsPanel } from './GrowthAppleAds';
 import { Gated, Panel, SectionTitle, useGrowthView } from './GrowthShared';
 
-const DESKTOP_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
 const VENDOR_URL = 'https://appstoreconnect.apple.com/itc/payments_and_financial_reports';
 const PLAY_CONSOLE_URL = 'https://play.google.com/console';
 
@@ -332,7 +332,7 @@ export function GrowthConnect({ desktop, onSync }: { desktop: boolean; onSync: (
             Growth works in the desktop app only. The desktop app gets your numbers from Apple and Google with your own App Store
             Connect API key and Google Play service account key. The keys stay on your computer.
           </p>
-          <Button size="sm" onClick={() => void openExternal(DESKTOP_URL)}>
+          <Button size="sm" onClick={() => openDesktopDownload()}>
             Get the desktop app
             <ExternalLinkIcon className="ml-1.5 h-3.5 w-3.5" />
           </Button>

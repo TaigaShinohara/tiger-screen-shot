@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import { CheckCircle2, ExternalLink, Loader2, Monitor } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,6 @@ import {
 import { ClaudeCodeLogo } from '../agent/ClaudeCodeLogo';
 import {
   ClaudeCodeSetup,
-  DESKTOP_DOWNLOAD_URL,
   accountLine,
   readinessOf,
   shortVersion,
@@ -62,7 +62,7 @@ export function ClaudeCodeModePanel({ desktop, disabled, starting, onStart }: Cl
           </p>
           <button
             type="button"
-            onClick={() => void openExternal(DESKTOP_DOWNLOAD_URL)}
+            onClick={() => openDesktopDownload()}
             className="inline-flex items-center gap-1 text-primary hover:underline"
           >
             Get the desktop app

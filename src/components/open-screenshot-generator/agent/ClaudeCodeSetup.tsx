@@ -5,6 +5,7 @@
 // signed in, a build that cannot start programs, or a binary that fails.
 
 import { useEffect, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import { Check, Copy, Download, ExternalLink, LogIn, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils';
 import type { AgentDetectionState, ClaudeDetection } from '@/lib/claudeCode/types';
 
 export const CLAUDE_CODE_INSTALL_URL = 'https://code.claude.com/docs/en/quickstart';
-export const DESKTOP_DOWNLOAD_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
+export { DESKTOP_RELEASES_URL as DESKTOP_DOWNLOAD_URL } from '@/lib/desktopDownload';
 
 export type ClaudeCodeReadiness = 'unknown' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'sandboxed' | 'broken';
 
@@ -171,7 +172,7 @@ export function ClaudeCodeSetup({
           </p>
           <button
             type="button"
-            onClick={() => onOpenLink(DESKTOP_DOWNLOAD_URL)}
+            onClick={() => openDesktopDownload()}
             className="inline-flex items-center gap-1 text-primary hover:underline"
           >
             View desktop releases

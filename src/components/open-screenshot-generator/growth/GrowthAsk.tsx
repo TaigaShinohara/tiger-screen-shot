@@ -10,6 +10,7 @@
 // can do, so the screen only draws them.
 
 import React, { useEffect, useRef, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import {
   AppleIcon,
   BotIcon,
@@ -39,7 +40,6 @@ import { GrowthBrowserPane, useBrowser } from './GrowthBrowserPane';
 import { AssistantAvatar, AssistantComposer, AssistantMessages, useKeyFileDrop, useKeyFilePicker } from './GrowthAssistantChat';
 import { Gated, useGrowthView } from './GrowthShared';
 
-const DESKTOP_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
 
 const STARTERS = [
   'Did my new screenshots work?',
@@ -367,7 +367,7 @@ function Welcome({ setUp, onAsk }: { setUp: boolean; onAsk: (text: string) => vo
       {desktopOnly ? (
         <div className="mt-5 flex flex-col items-center gap-2">
           <p className="text-xs text-muted-foreground">{reason}</p>
-          <Button size="sm" onClick={() => void openExternal(DESKTOP_URL)}>
+          <Button size="sm" onClick={() => openDesktopDownload()}>
             Get the desktop app
             <ExternalLinkIcon className="ml-1.5 h-3.5 w-3.5" />
           </Button>
