@@ -6,11 +6,12 @@
 // binary that fails. ClaudeCodeSetup.tsx is the same for Claude Code.
 
 import { Download, ExternalLink, KeyRound, LogIn, TriangleAlert } from 'lucide-react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { openExternal } from '@/lib/desktop';
 import type { AgentDetectionState } from '@/lib/claudeCode/types';
 import type { CodexDetection } from '@/lib/codex/types';
-import { CheckAgainButton, CommandLine, DESKTOP_DOWNLOAD_URL } from './ClaudeCodeSetup';
+import { CheckAgainButton, CommandLine } from './ClaudeCodeSetup';
 
 export const CODEX_INSTALL_URL = 'https://developers.openai.com/codex/cli';
 
@@ -145,7 +146,7 @@ export function CodexSetup({ detection, onRetry, onOpenLink = (url) => void open
           </p>
           <button
             type="button"
-            onClick={() => onOpenLink(DESKTOP_DOWNLOAD_URL)}
+            onClick={() => openDesktopDownload()}
             className="inline-flex items-center gap-1 text-primary hover:underline"
           >
             View desktop releases

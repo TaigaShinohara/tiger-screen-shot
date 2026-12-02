@@ -21,6 +21,7 @@
 // Growth, so a run keeps going while the editor is in front.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import {
   CameraIcon,
   CircleIcon,
@@ -70,7 +71,6 @@ import { CaptureGrid, frameTitle } from './CaptureGrid';
 import { InfoTip } from './InfoTip';
 import { LiveView } from './LiveView';
 
-const DESKTOP_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
 const DESKTOP_ONLY = 'Needs the desktop app';
 /** Android's screenrecord stops by itself after 3 minutes (Capture sets no --time-limit). */
 const ANDROID_RECORD_LIMIT = 180_000;
@@ -794,7 +794,7 @@ export function CaptureWorkspace({
                 <p className="text-xs text-muted-foreground">
                   The desktop app takes screenshots of your app on Android phones and virtual Android devices on Mac, Windows and Linux, and on virtual iPhones on a Mac.
                 </p>
-                <Button size="sm" className="gap-1.5" onClick={() => void openExternal(DESKTOP_URL)}>
+                <Button size="sm" className="gap-1.5" onClick={() => openDesktopDownload()}>
                   <DownloadIcon className="h-3.5 w-3.5" />
                   Get the desktop app
                 </Button>

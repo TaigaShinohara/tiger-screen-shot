@@ -36,6 +36,8 @@ import {
   rankTemplates,
 } from '@/lib/intake/templateIndex';
 import { mergePalettes } from '@/lib/intake/screenshotAnalysis';
+import { detectCopyLocale, findSampleClaims } from '@/lib/intake/sampleCopy';
+import { getLocalization, setLocalization } from '@/lib/i18n/localization';
 import {
   INTAKE_MAX,
   normalizePickedFiles,
@@ -413,6 +415,19 @@ export function QuickStartScreen({
         const preset = shots.length > 0 ? suggestedFormat(template, majorityDevice) : null;
         if (preset && applyFormatSwap) project = applyFormat(project, preset);
 
+        // The editor assumes Japanese when a project says nothing, but most
+        // templates are written in English. Say so, or the store upload goes
+        // to the Japanese listing carrying English words.
+        const boards = project.projectData ?? [];
+        const copyLocale = detectCopyLocale(boards);
+        if (copyLocale && !getLocalization(boards)) {
+          project = {
+            ...project,
+            projectData: setLocalization(boards, { baseLocale: copyLocale, locales: [] }),
+          };
+        }
+        const claims = findSampleClaims(project.projectData ?? []);
+
         await onCreateProject(project, {
           nameOverride: appName.trim() || `${template.name} Copy`,
         });
@@ -421,6 +436,16 @@ export function QuickStartScreen({
           toast({
             title: 'Project created',
             description: `${result.placed} screenshots placed, ${result.trimmed} unused artboards removed`,
+          });
+        }
+
+        // Last, because only one toast shows at a time and this one matters more.
+        if (claims.length > 0) {
+          toast({
+            title: `${claims.length} sample claims to replace`,
+            description: `"${claims[0].text}" and others are examples, not facts about your app. Change or delete them before you upload`,
+            variant: 'destructive',
+            duration: 30000,
           });
         }
       } catch (error) {

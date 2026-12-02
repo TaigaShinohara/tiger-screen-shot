@@ -21,6 +21,7 @@
 // browser tab cannot call it at all; the Tauri build goes out through Rust.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -106,7 +107,6 @@ import {
 } from '@/lib/publish';
 import { AppStoreCredentialsForm, PlayCredentialsForm } from './StoreCredentialsForms';
 
-const DESKTOP_DOWNLOAD_URL = 'https://github.com/TaigaShinohara/tiger-screen-shot/releases';
 
 /** "Current canvas" plus the store's own sizes, reusing the export presets. */
 const FORMAT_CHOICES: Record<StoreId, DeviceFormat[]> = {
@@ -979,7 +979,7 @@ export function PublishDialog({
                 has to run outside the browser. The desktop app is the same editor with a native
                 shell around it, and your projects come with you.
               </p>
-              <Button variant="outline" size="sm" onClick={() => void openExternal(DESKTOP_DOWNLOAD_URL)}>
+              <Button variant="outline" size="sm" onClick={() => openDesktopDownload()}>
                 Get the desktop app
                 <ExternalLinkIcon className="ml-1.5 h-3.5 w-3.5" />
               </Button>

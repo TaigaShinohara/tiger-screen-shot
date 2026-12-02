@@ -6,6 +6,7 @@
 // Code, so on the web the same button explains where this works instead.
 
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import { ExternalLink, Folder, FolderPlus, Loader2, Monitor, X } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -14,7 +15,7 @@ import { relayConfigured } from '@/lib/mcp/relayBridge';
 import { claudeAgent, useClaudeAgent } from '@/lib/claudeCode/store';
 import { FOLDER_CAP_NOTICE, MAX_FOLDERS, alreadyAddedNotice, folderLabels } from '@/lib/claudeCode/folders';
 import type { AgentFolder } from '@/lib/claudeCode/types';
-import { DESKTOP_DOWNLOAD_URL, readinessOf } from '../agent/ClaudeCodeSetup';
+import { readinessOf } from '../agent/ClaudeCodeSetup';
 
 interface CodeFolderPickerProps {
   /** The desktop app, where Rust's dialog can pick a folder. Known only after mount (rule 14). */
@@ -217,7 +218,7 @@ export function CodeFolderPicker({ desktop, folders, onChange, claudeCode, disab
             </p>
             <button
               type="button"
-              onClick={() => void openExternal(DESKTOP_DOWNLOAD_URL)}
+              onClick={() => openDesktopDownload()}
               className="inline-flex items-center gap-1 text-primary hover:underline"
             >
               Get the desktop app

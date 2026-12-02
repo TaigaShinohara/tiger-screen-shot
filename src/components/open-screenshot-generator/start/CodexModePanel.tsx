@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from 'react';
+import { openDesktopDownload } from '@/lib/desktopDownload';
 import { CheckCircle2, ExternalLink, Loader2, Monitor } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -12,7 +13,6 @@ import { codexModelChoices } from '@/lib/claudeCode/view';
 import { clampCodexEffort } from '@/lib/codex/effort';
 import { CODEX_EFFORT_CHOICES, type CodexEffortChoice } from '@/lib/codex/types';
 import { CodexLogo } from '../agent/CodexLogo';
-import { DESKTOP_DOWNLOAD_URL } from '../agent/ClaudeCodeSetup';
 import { CodexSetup, codexAccountLine, codexReadinessOf, codexVersion } from '../agent/CodexSetup';
 
 interface CodexModePanelProps {
@@ -52,7 +52,7 @@ export function CodexModePanel({ desktop, disabled, starting, onStart }: CodexMo
           </p>
           <button
             type="button"
-            onClick={() => void openExternal(DESKTOP_DOWNLOAD_URL)}
+            onClick={() => openDesktopDownload()}
             className="inline-flex items-center gap-1 text-primary hover:underline"
           >
             Get the desktop app
