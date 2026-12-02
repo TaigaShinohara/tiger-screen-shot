@@ -31,7 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, Runtime, Url};
+use tauri::{AppHandle, Manager, Runtime, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Every change of state goes to the editor windows on this channel.
@@ -306,7 +306,7 @@ pub fn offers_check<R: Runtime>(app: &AppHandle<R>) -> bool {
 
 /// Help > Check for updates was picked. The page runs it.
 pub fn request_check<R: Runtime>(app: &AppHandle<R>) {
-    let _ = app.emit_to("main", CHECK_REQUEST_EVENT, ());
+    let _ = crate::event_key::emit_to(app, "main", CHECK_REQUEST_EVENT, &());
 }
 
 fn detect<R: Runtime>(app: &AppHandle<R>) -> (Mode, Option<Reason>) {
@@ -472,7 +472,7 @@ fn editor_window_labels(labels: impl IntoIterator<Item = String>) -> Vec<String>
 fn publish<R: Runtime>(app: &AppHandle<R>) -> Snapshot {
     let snapshot = app.state::<UpdateState>().snapshot();
     for label in editor_window_labels(app.webview_windows().into_keys()) {
-        let _ = app.emit_to(label.as_str(), STATE_EVENT, &snapshot);
+        let _ = crate::event_key::emit_to(app, label.as_str(), STATE_EVENT, &snapshot);
     }
     snapshot
 }
@@ -757,7 +757,7 @@ async fn flush_editor_windows<R: Runtime>(app: &AppHandle<R>) -> Result<(), Stri
         failed: None,
     });
     for label in &labels {
-        if app.emit_to(label.as_str(), FLUSH_EVENT, nonce).is_err() {
+        if crate::event_key::emit_to(app, label.as_str(), FLUSH_EVENT, &nonce).is_err() {
             state.flush.0.lock().map_err(|_| edits_not_saved())?.take();
             return Err(edits_not_saved());
         }

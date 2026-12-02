@@ -3,6 +3,7 @@ mod code_folders;
 mod codex;
 mod device_capture;
 mod devtools;
+mod event_key;
 mod export_dialog;
 mod growth_browser;
 mod mcp_server;
@@ -45,6 +46,7 @@ pub fn run() {
         // No capability grants the plugin's own commands, so the page cannot
         // call it directly. updater.rs drives it.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(event_key::EventKey::generate())
         .manage(web_session::WebSessionState::default())
         .manage(mcp_server::McpState::default())
         .manage(claude_code::ClaudeState::default())
@@ -82,6 +84,7 @@ pub fn run() {
     builder
         .invoke_handler(tauri::generate_handler![
             settings::abs_get_settings,
+            event_key::abs_event_key,
             splash::abs_app_ready,
             web_session::abs_web_start,
             web_session::abs_web_cancel,

@@ -5,6 +5,7 @@
 // outside the desktop shell.
 
 import { isTauri } from '@/lib/desktop';
+import { listenToShell } from '@/lib/shellEvents';
 import type { UpdateChannel, UpdateSnapshot } from './types';
 
 /** Every change of state, sent to `main`. */
@@ -52,10 +53,8 @@ export async function reportEditsWritten(nonce: number, ok: boolean): Promise<vo
   await invoke('abs_update_flushed', { nonce, ok });
 }
 
-async function listenTo<T>(event: string, handler: (payload: T) => void): Promise<() => void> {
-  if (!isTauri()) return () => {};
-  const { listen } = await import('@tauri-apps/api/event');
-  return listen<T>(event, (message) => handler(message.payload));
+function listenTo<T>(event: string, handler: (payload: T) => void): Promise<() => void> {
+  return listenToShell<T>(event, handler);
 }
 
 export function listenUpdateState(handler: (snapshot: UpdateSnapshot) => void): Promise<() => void> {

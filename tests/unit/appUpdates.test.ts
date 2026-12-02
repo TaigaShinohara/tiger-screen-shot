@@ -126,9 +126,13 @@ const listening: Array<{ event: string; id: number }> = [];
 const storage = new Map<string, string>();
 let nextCallback = 1;
 
-function emitFromRust(event: string, payload: unknown) {
+const SHELL_KEY = 'test-shell-key';
+
+/** `sealed: false` is a page pretending to be the shell: it has no key. */
+function emitFromRust(event: string, payload: unknown, sealed: boolean | 'wrong-key' = true) {
+  const body = sealed === true ? { k: SHELL_KEY, d: payload } : sealed === 'wrong-key' ? { k: 'guess', d: payload } : payload;
   for (const listener of listening) {
-    if (listener.event === event) callbacks.get(listener.id)?.({ event, id: listener.id, payload });
+    if (listener.event === event) callbacks.get(listener.id)?.({ event, id: listener.id, payload: body });
   }
 }
 
@@ -156,6 +160,7 @@ before(() => {
             return Number(args.handler);
           }
           if (cmd === 'plugin:event|unlisten') return null;
+          if (cmd === 'abs_event_key') return SHELL_KEY;
           const answer = answers.get(cmd);
           if (!answer) throw new Error(`the fake shell has no answer for ${cmd}`);
           return answer(args);
@@ -214,6 +219,12 @@ test('the schedule waits before its first check, follows the channel, and answer
   // A state change Rust sends lands in the shared copy.
   emitFromRust('abs-update-state', snap({ phase: 'downloading', update, received: 10, total: 2000 }));
   assert.equal(getUpdateSnapshot()?.phase.phase, 'downloading');
+
+  // A page in an assistant window can emit the same event name. Without the
+  // shell's key, or with a guessed one, it changes nothing.
+  emitFromRust('abs-update-state', snap({ phase: 'upToDate' }), false);
+  emitFromRust('abs-update-state', snap({ phase: 'upToDate' }), 'wrong-key');
+  assert.equal(getUpdateSnapshot()?.phase.phase, 'downloading', 'a forged state is ignored');
 
   // Switching to beta asks the new question straight away.
   writePreference('updatesBeta', true);
