@@ -19,10 +19,10 @@ jobs:
       CARGO_BUILD_JOBS: 2
       CARGO_TARGET_DIR: target/glib-regression
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: dtolnay/rust-toolchain@547f64eaa184fd62768e02b77019e5408713ca53 # 1.90.0
       - run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev pkg-config
       - name: Check the original crate with optimizations
         env:

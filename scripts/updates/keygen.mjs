@@ -61,7 +61,9 @@ https://updates.openscrgen.app
 UPDATER_PUBKEY
 ${publicKey}
 
-On the Secrets tab:
+Then create an environment called "release" (Settings, then Environments), with required
+reviewers and deployments limited to the default branch, and put these two secrets
+in THAT environment, not in the repository's own secrets:
 
 TAURI_SIGNING_PRIVATE_KEY
 ${privateKey}

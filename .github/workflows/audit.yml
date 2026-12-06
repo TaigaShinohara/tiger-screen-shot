@@ -1,0 +1,59 @@
+name: Dependency audit
+
+# Weekly, plus on demand. A new advisory can land against a dependency nobody
+# touched, so this cannot wait for a pull request to bring it up.
+# A failing run is the alert: GitHub emails the repository's watchers.
+
+on:
+  schedule:
+    - cron: '17 3 * * 1' # Mondays, 03:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'package-lock.json'
+      - 'package.json'
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - '.github/workflows/audit.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm audit (production dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      # Reads the lockfile; nothing is installed. Production only, because
+      # advisories in build tooling do not ship to users. The dev tree is
+      # reported below without failing the run.
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Dev dependencies (informational)
+        continue-on-error: true
+        run: npm audit --audit-level=critical
+
+  cargo:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          shared-key: cargo-audit
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: Audit src-tauri/Cargo.lock
+        working-directory: src-tauri
+        run: cargo audit

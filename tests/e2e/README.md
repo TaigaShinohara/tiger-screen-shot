@@ -5,7 +5,7 @@ desktop shell. Both run the **same bundle**, so the suite runs the same specs
 twice rather than maintaining two of them.
 
 ```
-npm run test:e2e            # web + desktop, the two that run on every push
+npm run test:e2e            # web + desktop, the full suite (started by hand in CI, see below)
 npm run test:e2e:web        # Chromium, no Tauri
 npm run test:e2e:desktop    # WebKit + the Tauri IPC runtime
 npm run test:e2e:matrix     # everything, including Safari and iPad
@@ -27,10 +27,78 @@ terminal makes the suite start instantly.
 | `web-webkit` | WebKit | no | Safari users. |
 | `web-mobile` | iPad landscape | no | The coarse pointer path: a finger fires no `mousedown`, never hovers and never right clicks. |
 
-`web` and `desktop` run on every push, and they are what `npm run test:e2e`
-runs. The other three are opt in, either with `--project` or through
+`web` and `desktop` are what `npm run test:e2e` runs. In CI they run only when
+someone starts [e2e.yml](../../.github/workflows/e2e.yml) from the Actions tab.
+Every pull request and push to `main` runs just `smoke.spec.ts` on `web`
+(see "What CI does and does not cover"). The other three are opt in, either with `--project` or through
 `npm run test:e2e:matrix`, which runs all five. Note that a bare
 `npx playwright test` with no `--project` runs all five too.
+
+## What CI does and does not cover
+
+[ci.yml](../../.github/workflows/ci.yml) runs on every pull request and every push to `main`:
+
+| Check | What it proves |
+| --- | --- |
+| `npm run typecheck`, `npm run test:unit` | The editor type-checks and the node unit tests (including the update scripts and the update server) pass. |
+| `npm run build` | The static export, the bundle a desktop release embeds, builds. |
+| `smoke.spec.ts` on `web` (Chromium) | The editor boots, hydrates and opens the About dialog in a real browser. |
+| `cargo check`, `cargo clippy`, `cargo test` in `src-tauri/` | The Rust shell compiles on Linux, clippy has no errors, and its own tests pass. Clippy warnings are printed, not denied. |
+
+[audit.yml](../../.github/workflows/audit.yml) runs `npm audit --omit=dev` and
+`cargo audit` every Monday and when a lockfile changes.
+
+**Why only smoke on pull requests.** The full suite boots a whole editor per
+worker, runs two projects and takes tens of minutes on a two-core runner. It
+stays a manual workflow (`e2e.yml`) until it is shown to be fast and stable
+enough to gate merges; run it before a release, and after any change under
+`src/` that is not covered by a unit test.
+
+**What nothing in CI covers.** Be careful reading a green check as more than
+this:
+
+- **Real Rust commands.** The `desktop` project is WebKit with the Tauri IPC
+  mocked (below). It proves the page *sends* the right command; it never runs
+  the command. `cargo test` runs only the Rust unit tests, not the commands
+  through the webview.
+- **Tauri capabilities (ACL).** A command missing from `capabilities/default.json`
+  or `generate_handler![...]` fails only in the real shell. The mock allows
+  everything.
+- **The Content Security Policy** of the desktop webview, and the sealed shell
+  events (the per-launch key that stops a page from forging them). The e2e
+  pages are served by a dev server without the Tauri CSP or event sealing.
+- **The updater.** Signature verification, `requireSignedVersion`, the
+  endpoint and the install are plugin code inside the shell. The unit tests
+  cover the scripts that build the manifest and the server that serves it; no
+  test runs an installed app against a signed update.
+- **The MCP server on the loopback socket**, the Claude Code and Codex agents,
+  loopback OAuth and the embedded webview AI mode. They need a real shell and
+  real accounts.
+- **Anything over the network.** The `hermetic` fixture (below) aborts every
+  request that leaves the origin, so the community backend, translation and AI
+  providers are never exercised. A green run says nothing about them.
+- **Installers.** Signing, notarization, the AppImage repack, the MSI and the
+  Microsoft Store package are covered only by running the release workflows
+  (`desktop.yml` with `dry_run`).
+- **Windows and macOS builds.** CI compiles the Rust shell on Linux only.
+- **The server side.** `infra/` has the update server's tests, run by
+  `npm run test:unit`. The rest of the VPS stack has none.
+
+### Design: a signed-update test through the real shell
+
+The gap that matters most is the updater, because a broken updater cannot be
+fixed by shipping an update. A test that closes it:
+
+1. Generate a throwaway minisign key pair in the job (`npx tauri signer generate --ci -w $RUNNER_TEMP/test.key`). It is never the release key, and nothing about it is secret.
+2. Build the shell twice on Linux with `scripts/updates/configure-build.mjs` pointed at a local update server and the test public key: version `0.0.1` (the installed app) and `0.0.2` (the update). Sign `0.0.2`'s AppImage with the test key (`tauri signer sign --app-version 0.0.2`).
+3. Publish `0.0.2` to a local copy of `infra/vps/update-server/` with `release.mjs`, as `desktop.yml` does, so the manifest check is exercised too.
+4. Start `0.0.1` under `xvfb-run` with `tauri-driver` (WebDriver works on Linux), open Help, then Check for updates, and assert that the app offers `0.0.2`, installs it and relaunches as `0.0.2`.
+5. Negative cases, each expected to be refused: a payload signed with a different key; a payload whose signature carries `version:0.0.1` while the manifest says `0.0.2` (the downgrade `requireSignedVersion` exists for); a payload whose bytes changed after signing.
+
+It costs two Rust release builds and a virtual display, so run it nightly and
+before a release, not on every pull request. It would also be the first test to
+run real Rust commands, so the same harness could assert one ACL-denied command
+and the CSP.
 
 ## How the desktop build is tested
 
