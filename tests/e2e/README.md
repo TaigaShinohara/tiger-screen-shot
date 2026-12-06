@@ -237,10 +237,12 @@ Fixtures on the callback:
 Mac, but two things used to depend on it:
 
 - The sign-ins need `NEXT_PUBLIC_GITHUB_CLIENT_ID` and
-  `NEXT_PUBLIC_GOOGLE_CLIENT_ID`; with none, no GitHub device code shows and
-  Google's sign-in never starts. `playwright.config.ts` gives the dev server it
-  starts made-up ids. A dev server you started by hand (it is reused) needs the
-  same two variables.
+  `NEXT_PUBLIC_GOOGLE_CLIENT_ID`, and desktop Google also needs
+  `NEXT_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID` and `NEXT_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET`;
+  with none, no GitHub device code shows and Google's sign-in never starts
+  (on desktop the button stays disabled and never calls `abs_oauth_start`).
+  `playwright.config.ts` gives the dev server it starts made-up values. A dev
+  server you started by hand (it is reused) needs the same variables.
 - This fork's base language is Japanese (`DEFAULT_BASE_LOCALE`), so a new site
   is Japanese with untranslated English text, and a publish stops at "Some lines
   aren't translated". The publishing specs turn the translation server off and
