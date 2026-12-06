@@ -130,8 +130,10 @@ async function holdSnapshots(editor: Page): Promise<() => Promise<void>> {
   await editor.evaluate(() => {
     // Both shells end in a BroadcastChannel here: the web build's own bus, and
     // the desktop mock's stand-in for Tauri's emit, which wraps the message.
-    type Sent = { kind?: string; payload?: { kind?: string } } | null;
-    const isSnapshot = (message: Sent) => message?.kind === 'snapshot' || message?.payload?.kind === 'snapshot';
+    type Sent = { kind?: string; payload?: { kind?: string; d?: { kind?: string } } } | null;
+    // On the desktop the message is the mock's wrapper around the sealed event: { payload: { k, d } }.
+    const isSnapshot = (message: Sent) =>
+      message?.kind === 'snapshot' || message?.payload?.kind === 'snapshot' || message?.payload?.d?.kind === 'snapshot';
     const post = BroadcastChannel.prototype.postMessage;
     let held: { channel: BroadcastChannel; message: unknown } | null = null;
     BroadcastChannel.prototype.postMessage = function (this: BroadcastChannel, message: unknown) {

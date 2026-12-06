@@ -78,11 +78,13 @@ export async function joinWindowBus<T extends { from: string }>(
   };
 
   if (isTauri()) {
-    const { emit, listen } = await import('@tauri-apps/api/event');
-    const unlisten = await listen<T>(tauriEvent, (event) => receive(event.payload));
+    // Sealed both ways: an assistant window hosts a third-party page and must
+    // not be able to talk to the editor over this channel (shellEvents.ts).
+    const { emitSealed, listenToShell } = await import('@/lib/shellEvents');
+    const unlisten = await listenToShell<T>(tauriEvent, (payload) => receive(payload));
     return {
       post: (message) => {
-        void emit(tauriEvent, message).catch((error) => {
+        void emitSealed(tauriEvent, message).catch((error) => {
           console.error('Could not reach the other window', error);
         });
       },

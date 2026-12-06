@@ -175,8 +175,21 @@ impl OauthState {
     }
 }
 
-fn wait_for_redirect(listener: &OauthListener, timeout_secs: u64) -> Result<OauthResult, String> {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+/// The longest a sign-in may wait, whatever the page asks for. `Instant + u64::MAX`
+/// seconds overflows and panics, and the release profile aborts on a panic, so
+/// one absurd `timeoutSecs` would take the whole app down.
+const MAX_TIMEOUT_SECS: u64 = 3600;
+const DEFAULT_TIMEOUT_SECS: u64 = 300;
+
+fn wait_for_redirect(
+    listener: &OauthListener,
+    timeout_secs: u64,
+    expected_state: Option<&str>,
+) -> Result<OauthResult, String> {
+    let timeout = Duration::from_secs(timeout_secs.clamp(1, MAX_TIMEOUT_SECS));
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| "the sign-in timeout is out of range".to_string())?;
     loop {
         if listener.cancelled.load(Ordering::Acquire) {
             return Err("sign-in cancelled".to_string());
@@ -203,6 +216,16 @@ fn wait_for_redirect(listener: &OauthListener, timeout_secs: u64) -> Result<Oaut
                     let _ = request.respond(Response::empty(400));
                     continue;
                 }
+                // Another program on this machine can also reach the loopback
+                // port. A redirect that does not carry the state this sign-in
+                // started with is not the provider's: drop it and keep waiting,
+                // so a stray request cannot end the sign-in or decide its result.
+                if let Some(expected) = expected_state {
+                    if !state_matches(result.state.as_deref(), expected) {
+                        let _ = request.respond(Response::empty(400));
+                        continue;
+                    }
+                }
                 let _ = request.respond(html_response(DONE_PAGE));
                 if listener.cancelled.load(Ordering::Acquire) {
                     return Err("sign-in cancelled".to_string());
@@ -213,6 +236,16 @@ fn wait_for_redirect(listener: &OauthListener, timeout_secs: u64) -> Result<Oaut
             Err(e) => return Err(format!("the sign-in listener failed: {e}")),
         }
     }
+}
+
+/// The state of a redirect against the one this sign-in sent. Compared in
+/// constant time: it is a secret for as long as the sign-in lasts.
+fn state_matches(received: Option<&str>, expected: &str) -> bool {
+    let Some(received) = received else { return false };
+    if received.len() != expected.len() {
+        return false;
+    }
+    received.bytes().zip(expected.bytes()).fold(0u8, |diff, (a, b)| diff | (a ^ b)) == 0
 }
 
 /// Bind a loopback port and report the redirect URI to use for this sign-in.
@@ -227,13 +260,18 @@ pub async fn abs_oauth_await(
     state: tauri::State<'_, OauthState>,
     port: u16,
     timeout_secs: Option<u64>,
+    expected_state: Option<String>,
 ) -> Result<OauthResult, String> {
     let listener = state.claim(port)?;
     let waiting_listener = Arc::clone(&listener);
 
     // recv_timeout blocks, so keep it off the async runtime's worker threads.
     let result = tauri::async_runtime::spawn_blocking(move || {
-        wait_for_redirect(&waiting_listener, timeout_secs.unwrap_or(300))
+        wait_for_redirect(
+            &waiting_listener,
+            timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS),
+            expected_state.as_deref().filter(|state| !state.is_empty()),
+        )
     })
     .await;
     state.finish(port, &listener);
@@ -290,7 +328,7 @@ mod tests {
 
         assert!(state.claim(started.port).is_err());
         state.cancel(started.port);
-        assert!(wait_for_redirect(&listener, 30).is_err());
+        assert!(wait_for_redirect(&listener, 30, None).is_err());
     }
 
     #[test]
@@ -301,7 +339,7 @@ mod tests {
         let weak_listener = Arc::downgrade(&listener);
         let (sender, receiver) = mpsc::channel();
         let waiter = thread::spawn(move || {
-            let result = wait_for_redirect(&listener, 30);
+            let result = wait_for_redirect(&listener, 30, None);
             sender.send(result).unwrap();
         });
 
@@ -322,7 +360,7 @@ mod tests {
         let started = state.start().unwrap();
         let listener = state.claim(started.port).unwrap();
         let waiting_listener = Arc::clone(&listener);
-        let waiter = thread::spawn(move || wait_for_redirect(&waiting_listener, 30));
+        let waiter = thread::spawn(move || wait_for_redirect(&waiting_listener, 30, None));
 
         assert!(
             request(started.port, "/?code=auth%2Bcode&state=expected").starts_with("HTTP/1.1 200")
@@ -333,5 +371,45 @@ mod tests {
         assert_eq!(result.code.as_deref(), Some("auth+code"));
         assert_eq!(result.state.as_deref(), Some("expected"));
         assert!(state.servers.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_absurd_timeout_is_clamped_instead_of_overflowing() {
+        let state = OauthState::default();
+        let started = state.start().unwrap();
+        let listener = state.claim(started.port).unwrap();
+        let waiting = Arc::clone(&listener);
+        let waiter = thread::spawn(move || wait_for_redirect(&waiting, u64::MAX, None));
+        thread::sleep(Duration::from_millis(100));
+        state.cancel(started.port);
+        assert_eq!(waiter.join().unwrap().err().as_deref(), Some("sign-in cancelled"));
+        // Zero is raised to one second rather than timing out before it starts.
+        let started = state.start().unwrap();
+        let listener = state.claim(started.port).unwrap();
+        assert_eq!(wait_for_redirect(&listener, 0, None).err().as_deref(), Some("sign-in timed out"));
+    }
+
+    #[test]
+    fn a_redirect_with_the_wrong_state_is_dropped_and_the_wait_goes_on() {
+        let state = OauthState::default();
+        let started = state.start().unwrap();
+        let listener = state.claim(started.port).unwrap();
+        let waiting = Arc::clone(&listener);
+        let waiter = thread::spawn(move || wait_for_redirect(&waiting, 30, Some("expected")));
+
+        assert!(request(started.port, "/?code=stolen&state=other").starts_with("HTTP/1.1 400"));
+        assert!(request(started.port, "/?code=stolen").starts_with("HTTP/1.1 400"));
+        assert!(request(started.port, "/?code=real&state=expected").starts_with("HTTP/1.1 200"));
+        let result = waiter.join().unwrap().unwrap();
+        assert_eq!(result.code.as_deref(), Some("real"));
+        state.finish(started.port, &listener);
+    }
+
+    #[test]
+    fn state_comparison_needs_the_same_length_and_bytes() {
+        assert!(state_matches(Some("abc"), "abc"));
+        assert!(!state_matches(Some("abd"), "abc"));
+        assert!(!state_matches(Some("ab"), "abc"));
+        assert!(!state_matches(None, "abc"));
     }
 }

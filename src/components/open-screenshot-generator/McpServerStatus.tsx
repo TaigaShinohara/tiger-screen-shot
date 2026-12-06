@@ -45,6 +45,16 @@ import {
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui/accordion';
 import { Separator } from '@/components/ui/separator';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   getMcpStatus,
   getMcpConnectionConfig,
   listenMcpStatus,
@@ -234,6 +244,8 @@ export function McpServerStatus({
   const [relayState, setRelayState] = useState<RelayState>('off');
   const [code, setCode] = useState('');
   const [connect, setConnect] = useState(false);
+  // An AI client reached this tab with the link: the person here decides.
+  const [asking, setAsking] = useState<((allow: boolean) => void) | null>(null);
 
   // Read per render rather than captured: a new inline getApi prop on every
   // parent render must not tear down and re-open the event stream.
@@ -273,8 +285,19 @@ export function McpServerStatus({
       getApi: () => apiRef.current?.() ?? null,
       code,
       onState: setRelayState,
+      authorize: () => new Promise<boolean>((resolve) => setAsking(() => resolve)),
     });
   }, [connect, code]);
+
+  // A link that outlived its time is replaced, and the connection restarts on the new one.
+  useEffect(() => {
+    if (!connect || isTauri() || !relayConfigured()) return;
+    const timer = window.setInterval(() => {
+      const current = getRelayCode();
+      setCode((previous) => (previous && previous !== current ? current : previous));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [connect]);
 
   const desktop = mounted && isTauri();
   const web = mounted && !isTauri() && relayConfigured();
@@ -299,6 +322,7 @@ export function McpServerStatus({
         : 'off';
 
   return (
+    <>
     <Dialog>
       <DialogTrigger asChild>
         <button
@@ -316,7 +340,15 @@ export function McpServerStatus({
             )}
           />
           <span className="font-semibold tracking-tight">MCP</span>
-          <span className={cn('text-muted-foreground', desktop && running && 'tabular-nums')}>{pillLabel}</span>
+          <span
+            className={cn(
+              'text-muted-foreground',
+              desktop && running && 'tabular-nums',
+              desktop && running && status.movedFromDefault && 'text-amber-600 dark:text-amber-400'
+            )}
+          >
+            {pillLabel}
+          </span>
         </button>
       </DialogTrigger>
 
@@ -350,6 +382,13 @@ export function McpServerStatus({
             </p>
           )}
 
+          {desktop && running && status.movedFromDefault && (
+            <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              Port 8722 is in use, so the server runs on :{status.port}. A client set up for 8722 will not connect until
+              you copy the URL below into it again.
+            </p>
+          )}
+
           {web && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
               <Button
@@ -359,8 +398,15 @@ export function McpServerStatus({
                   const next = !connect;
                   setRelayEnabled(next);
                   setConnect(next);
-                  if (!next) setRelayState('off');
-                  else setCode(getRelayCode());
+                  if (!next) {
+                    // A link that was shared once does not work the next time.
+                    setRelayState('off');
+                    resetRelayCode();
+                    setAsking((pending: ((allow: boolean) => void) | null) => {
+                      pending?.(false);
+                      return null;
+                    });
+                  } else setCode(getRelayCode());
                 }}
               >
                 {connect ? 'Disconnect' : 'Connect'}
@@ -391,7 +437,7 @@ export function McpServerStatus({
             {web && (
               <p className="text-[11px] leading-snug text-muted-foreground">
                 The code in this link is what lets your AI client find this tab, so treat it like a password and paste it
-                only into your own client config. It works only while this tab is open.{' '}
+                only into your own client config. It works only while this tab is open, changes after 12 hours and when you disconnect, and each connection needs your yes here.{' '}
                 <button
                   type="button"
                   className="font-medium text-foreground underline underline-offset-2"
@@ -483,5 +529,35 @@ export function McpServerStatus({
         </div>
       </DialogContent>
     </Dialog>
+    <AlertDialog open={asking !== null}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Let an AI client use this tab?</AlertDialogTitle>
+          <AlertDialogDescription>
+            A client with your private link wants to run design tools here. It can read and change this project, and
+            export images of it. Allow it only if you set it up.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel
+            onClick={() => {
+              asking?.(false);
+              setAsking(null);
+            }}
+          >
+            Refuse
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={() => {
+              asking?.(true);
+              setAsking(null);
+            }}
+          >
+            Allow
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   );
 }

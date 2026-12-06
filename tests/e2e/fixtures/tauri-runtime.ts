@@ -343,12 +343,29 @@ export function tauriInitScript(config: TauriMockConfig): string {
     'abs-update-flush',
     'abs-update-check-requested',
     'abs-tab-command',
+    'abs-growth-browser',
+    'abs-mcp-status',
+    'abs-open-about',
+    'abs-web-event',
+    // The windows' own buses are sealed by the app itself (shellEvents.ts
+    // emitSealed), so a spec that plays another window seals its message too.
+    'abs-tabs-bus',
+    'abs-panels-bus',
   ]);
   state.emitFromBackend = (event, rawPayload) => {
     const payload = SEALED_EVENTS.has(event) ? { k: SHELL_KEY, d: rawPayload } : rawPayload;
     // Not recorded in state.emitted: that list is what the APP sent, and
     // conflating the two would make an assertion about the app's own traffic
     // pass on a message the test itself injected.
+    deliverLocally(event, payload);
+    broadcast(event, payload);
+    return null;
+  };
+
+  // An event a PAGE emitted, which the shell would not have sealed: what an
+  // assistant window or a site in the Growth browser could send. The app must
+  // ignore it for every event in SEALED_EVENTS.
+  state.emitForged = (event, payload) => {
     deliverLocally(event, payload);
     broadcast(event, payload);
     return null;

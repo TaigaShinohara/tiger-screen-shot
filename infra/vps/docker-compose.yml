@@ -72,6 +72,10 @@ services:
       # /var/lib/docker/volumes.
       - ./caddy-data:/data
       - ./caddy-config:/config
+    environment:
+      # Who may open PocketBase's /_/ dashboard. Space separated addresses or
+      # CIDR ranges. The default is loopback, which means nobody from outside.
+      - PB_ADMIN_ALLOW=${PB_ADMIN_ALLOW:-127.0.0.1}
     depends_on:
       - openscreengen-pocketbase
 
@@ -152,7 +156,7 @@ services:
   openscreengen-mcp-relay:
     build:
       context: ./mcp-relay
-    image: openscreengen-mcp-relay:1.0.0
+    image: openscreengen-mcp-relay:1.1.0
     container_name: openscreengen-mcp-relay
     restart: always
     # Not published to the host, same as the database: Caddy reaches it by
@@ -161,7 +165,9 @@ services:
       - "8722"
     environment:
       - PORT=8722
-      # What turns live editing's sign-in requirement into a real one.
+      # What turns live editing's sign-in requirement into a real one. The
+      # container refuses to start without it (COLLAB_ALLOW_ANONYMOUS=1 is the
+      # development switch, set in docker-compose.local.yml only).
       #
       # The signalling endpoint in this container refuses a socket that carries
       # no valid account, and this is the only way it can check: it calls
@@ -169,9 +175,27 @@ services:
       # token. Over the compose network by service name, so nothing is published
       # and no credential is shared between the two.
       #
-      # UNSET MEANS THE CHECK IS SKIPPED and anybody may signal, which is right
-      # for a laptop and wrong for a box on the internet.
       - POCKETBASE_URL=http://openscreengen-pocketbase:8090
+      # Switch on once every editor in use sends the room list with its ticket
+      # request (see README, "Moving the relay to header codes").
+      # - COLLAB_REQUIRE_ROOM=1
+      # Switch on once every editor and every MCP client uses the header form.
+      # - RELAY_LEGACY_PATHS=0
+    # The relay and the signalling server hold everything in memory, so the
+    # box's other services need a ceiling on them: a flood must end in this
+    # container restarting, not in the host killing something else. The node
+    # heap is capped just under the container's.
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8722/healthz"]
       interval: 30s

@@ -1,8 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window: save/open dialogs, writing exported files, opening external links in the system browser, calling the free AI providers (Pollinations cloud, plus Ollama / LM Studio on localhost) without CORS limits, reaching whatever OpenAI-compatible endpoint the user typed into the AI agent, reaching Google Drive / GitHub for the optional 'save to your own storage' account feature, reaching App Store Connect / Google Play for the direct-to-store screenshot upload, and opening and placing the detached panel windows (Properties, Layers, History, Versions) on whichever display the user picks. The same capability covers the editor windows a project tab was moved into (label editor-*, opened from the tab strip): each is a whole editor, so it saves, exports and opens further windows exactly as main does. What only main may do is decided in Rust, not here (the MCP bridge nonce, the coding agents' events). allow-unminimize and allow-set-title let a window come forward when another one asks it to show a project, and name the project in front in the taskbar. allow-destroy is what lets this window close AT ALL: Tauri prevents the native close whenever a window has a JS close-requested listener (this one has, for the final project save), and the API's own onCloseRequested calls destroy() to finish the job. The named hosts below are documentation, not the boundary: 'https://*' is there because the AI agent lets the user name any OpenAI-compatible endpoint, and the host of one is unknowable when this file is written. Plain http stays limited to this machine, so nothing new leaves it in cleartext.",
-  "windows": ["main", "editor-*"],
+  "description": "Capability for the main window: save/open dialogs, writing exported files, opening external links in the system browser, calling the free AI providers (Pollinations cloud, plus Ollama / LM Studio on localhost) without CORS limits, reaching whatever OpenAI-compatible endpoint the user typed into the AI agent, reaching Google Drive / GitHub for the optional 'save to your own storage' account feature, reaching App Store Connect / Google Play for the direct-to-store screenshot upload, and opening and placing the detached panel windows (Properties, Layers, History, Versions) on whichever display the user picks. The same capability covers the editor windows a project tab was moved into (label editor-*, opened from the tab strip): each is a whole editor, so it saves, exports and opens further windows exactly as main does. What only main may do is decided in Rust, not here (the MCP bridge nonce, the coding agents' events). allow-unminimize and allow-set-title let a window come forward when another one asks it to show a project, and name the project in front in the taskbar. allow-destroy is what lets this window close AT ALL: Tauri prevents the native close whenever a window has a JS close-requested listener (this one has, for the final project save), and the API's own onCloseRequested calls destroy() to finish the job. The http scope below names every host the app itself reaches through the Rust client: the providers, stores and accounts above, and the AI providers of src/lib/ai/providers.ts. It is NOT 'https://*': an endpoint the user types into the AI agent that is not listed here is refused by the plugin, and httpBridge.ts then falls back to the webview's own fetch (which needs CORS headers from that host). Plain http stays limited to this machine, so nothing leaves it in cleartext. A new outbound host needs a line here (AGENTS.md rule 13).",
+  "windows": [
+    "main",
+    "editor-*"
+  ],
   "permissions": [
     "core:default",
     "core:webview:allow-create-webview-window",
@@ -20,23 +23,194 @@
     "fs:allow-write-file",
     "fs:allow-read-file",
     "opener:default",
+    "allow-abs-get-settings",
+    "allow-abs-event-key",
+    "allow-abs-secret-get",
+    "allow-abs-secret-set",
+    "allow-abs-secret-delete",
+    "allow-abs-app-ready",
+    "allow-abs-web-start",
+    "allow-abs-web-cancel",
+    "allow-abs-web-login",
+    "allow-abs-web-close",
+    "allow-abs-web-clear-sessions",
+    "allow-abs-web-capture",
+    "allow-abs-webview-crash-info",
+    "allow-abs-mcp-start",
+    "allow-abs-mcp-stop",
+    "allow-abs-mcp-status",
+    "allow-abs-mcp-connection-config",
+    "allow-abs-mcp-respond",
+    "allow-abs-mcp-write-png",
+    "allow-abs-write-export-png",
+    "allow-abs-pick-export-path",
+    "allow-abs-mcp-bridge-nonce",
+    "allow-abs-claude-detect",
+    "allow-abs-claude-start",
+    "allow-abs-claude-send",
+    "allow-abs-claude-close-input",
+    "allow-abs-claude-stop",
+    "allow-abs-claude-list",
+    "allow-abs-claude-page-epoch",
+    "allow-abs-claude-pick-folder",
+    "allow-abs-claude-forget-folder",
+    "allow-abs-claude-read-project-image",
+    "allow-abs-claude-prompt",
+    "allow-abs-claude-prompt-stop",
+    "allow-abs-codex-detect",
+    "allow-abs-codex-start",
+    "allow-abs-codex-send",
+    "allow-abs-codex-interrupt",
+    "allow-abs-codex-stop",
+    "allow-abs-codex-list",
+    "allow-abs-codex-page-epoch",
+    "allow-abs-codex-prompt",
+    "allow-abs-codex-prompt-stop",
+    "allow-abs-oauth-start",
+    "allow-abs-oauth-await",
+    "allow-abs-oauth-cancel",
+    "allow-abs-update-state",
+    "allow-abs-update-check",
+    "allow-abs-update-install",
+    "allow-abs-update-flushed",
+    "allow-abs-capture-devices",
+    "allow-abs-capture-start-device",
+    "allow-abs-capture-create-simulator",
+    "allow-abs-capture-apps",
+    "allow-abs-capture-tidy-status-bar",
+    "allow-abs-capture-appearance",
+    "allow-abs-capture-launch",
+    "allow-abs-capture-screenshot",
+    "allow-abs-capture-record-start",
+    "allow-abs-capture-record-stop",
+    "allow-abs-growth-browser-open",
+    "allow-abs-growth-browser-place",
+    "allow-abs-growth-browser-go",
+    "allow-abs-growth-browser-nav",
+    "allow-abs-growth-browser-allow",
+    "allow-abs-growth-browser-run",
+    "allow-abs-growth-browser-close",
+    "allow-abs-growth-browser-info",
     {
       "identifier": "http:default",
       "allow": [
-        { "url": "https://text.pollinations.ai/*" },
-        { "url": "http://localhost:*" },
-        { "url": "http://127.0.0.1:*" },
-        { "url": "https://oauth2.googleapis.com/*" },
-        { "url": "https://openidconnect.googleapis.com/*" },
-        { "url": "https://www.googleapis.com/*" },
-        { "url": "https://github.com/*" },
-        { "url": "https://api.github.com/*" },
-        { "url": "https://gist.githubusercontent.com/*" },
-        { "url": "https://api.appstoreconnect.apple.com/*" },
-        { "url": "https://*.apple.com/*" },
-        { "url": "https://androidpublisher.googleapis.com/*" },
-        { "url": "https://*" },
-        { "url": "https://*/*" }
+        {
+          "url": "https://text.pollinations.ai/*"
+        },
+        {
+          "url": "http://localhost:*"
+        },
+        {
+          "url": "http://127.0.0.1:*"
+        },
+        {
+          "url": "https://oauth2.googleapis.com/*"
+        },
+        {
+          "url": "https://openidconnect.googleapis.com/*"
+        },
+        {
+          "url": "https://www.googleapis.com/*"
+        },
+        {
+          "url": "https://androidpublisher.googleapis.com/*"
+        },
+        {
+          "url": "https://storage.googleapis.com/*"
+        },
+        {
+          "url": "https://playdeveloperreporting.googleapis.com/*"
+        },
+        {
+          "url": "https://fonts.googleapis.com/*"
+        },
+        {
+          "url": "https://fonts.gstatic.com/*"
+        },
+        {
+          "url": "https://play.google.com/*"
+        },
+        {
+          "url": "https://*.googleusercontent.com/*"
+        },
+        {
+          "url": "https://github.com/*"
+        },
+        {
+          "url": "https://api.github.com/*"
+        },
+        {
+          "url": "https://gist.githubusercontent.com/*"
+        },
+        {
+          "url": "https://*.apple.com/*"
+        },
+        {
+          "url": "https://*.mzstatic.com/*"
+        },
+        {
+          "url": "https://hooks.slack.com/*"
+        },
+        {
+          "url": "https://api.openai.com/*"
+        },
+        {
+          "url": "https://api.anthropic.com/*"
+        },
+        {
+          "url": "https://generativelanguage.googleapis.com/*"
+        },
+        {
+          "url": "https://openrouter.ai/*"
+        },
+        {
+          "url": "https://api.minimax.io/*"
+        },
+        {
+          "url": "https://api.deepseek.com/*"
+        },
+        {
+          "url": "https://api.groq.com/*"
+        },
+        {
+          "url": "https://api.together.xyz/*"
+        },
+        {
+          "url": "https://api.together.ai/*"
+        },
+        {
+          "url": "https://api.mistral.ai/*"
+        },
+        {
+          "url": "https://api.x.ai/*"
+        },
+        {
+          "url": "https://api.moonshot.ai/*"
+        },
+        {
+          "url": "https://api.z.ai/*"
+        },
+        {
+          "url": "https://dashscope-intl.aliyuncs.com/*"
+        },
+        {
+          "url": "https://api.fireworks.ai/*"
+        },
+        {
+          "url": "https://api.cerebras.ai/*"
+        },
+        {
+          "url": "https://api.studio.nebius.com/*"
+        },
+        {
+          "url": "https://router.huggingface.co/*"
+        },
+        {
+          "url": "https://integrate.api.nvidia.com/*"
+        },
+        {
+          "url": "https://ai-gateway.vercel.sh/*"
+        }
       ]
     }
   ]

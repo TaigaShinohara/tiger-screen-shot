@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Runtime, Url, WebviewUrl};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Runtime, Url, WebviewUrl};
 
 /// The browser's webview. One at a time, in the window that opened it.
 pub const LABEL: &str = "growth-browser";
@@ -323,7 +323,7 @@ fn owner_guard<R: Runtime>(
 fn send<R: Runtime>(app: &AppHandle<R>, payload: Value) {
     let owner = app.state::<GrowthBrowserState>().owner.lock().unwrap().clone();
     if let Some(owner) = owner {
-        let _ = app.emit_to(owner.as_str(), EVENT, payload);
+        let _ = crate::event_key::emit_to(app, owner.as_str(), EVENT, &payload);
     }
 }
 

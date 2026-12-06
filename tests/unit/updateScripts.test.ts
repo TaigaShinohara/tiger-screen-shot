@@ -16,6 +16,7 @@ import {
   parseArgs,
   platformKeys,
   publishedName,
+  signedVersion,
   updaterOverlay,
 } from '../../scripts/updates/lib.mjs';
 
@@ -23,7 +24,7 @@ const PUBLIC_KEY = Buffer.from(
   'untrusted comment: minisign public key: 3A8E7F1C2B4D6E90\nRWSQbk0rHH+OOsmTkUf1QmBiBd5TaBbVa1Zz6cPp6lB1Z1vYk0sWl9sQ\n'
 ).toString('base64');
 const SIGNATURE = Buffer.from(
-  'untrusted comment: signature from tauri secret key\nRUSQbk0r\ntrusted comment: timestamp:1\tfile:x\nabc\n'
+  'untrusted comment: signature from tauri secret key\nRUSQbk0r\ntrusted comment: timestamp:1\tfile:x\tversion:1.0.7\nabc\n'
 ).toString('base64');
 
 test('each bundle the release builds serves the platforms it was built for', () => {
@@ -144,7 +145,25 @@ test('the build overlay turns on updater artifacts and points at the server', ()
     'https://updates.example.com/v1/desktop/{{target}}/{{arch}}/{{bundle_type}}/{{current_version}}',
   ]);
   assert.equal(overlay.plugins.updater.pubkey, PUBLIC_KEY);
+  assert.equal(overlay.plugins.updater.requireSignedVersion, true);
   assert.equal(endpointTemplate('https://u.example'), 'https://u.example/v1/desktop/{{target}}/{{arch}}/{{bundle_type}}/{{current_version}}');
+});
+
+test('a payload whose signature carries no matching version cannot be published', () => {
+  const unversioned = Buffer.from(
+    'untrusted comment: signature from tauri secret key\nRUSQbk0r\ntrusted comment: timestamp:1\tfile:x\nabc\n'
+  ).toString('base64');
+  const older = Buffer.from(
+    'untrusted comment: signature from tauri secret key\nRUSQbk0r\ntrusted comment: timestamp:1\tfile:x\tversion:1.0.6\nabc\n'
+  ).toString('base64');
+  const entry = { file: 'x.msi', keys: ['windows-x86_64-msi'], size: 1, sha256: 'a'.repeat(64) };
+  assert.equal(signedVersion(SIGNATURE), '1.0.7');
+  assert.equal(signedVersion(unversioned), null);
+  const release = (signature: string) =>
+    buildManifest({ version: '1.0.7', pubDate: Date.now(), fragments: [{ version: '1.0.7', entries: [{ ...entry, signature }] }] });
+  assert.throws(() => release(unversioned), /without a version/);
+  assert.throws(() => release(older), /for version 1\.0\.6/);
+  assert.ok(release(SIGNATURE));
 });
 
 test('the server address and the public key are checked before a build uses them', () => {

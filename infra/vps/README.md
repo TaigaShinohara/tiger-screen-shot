@@ -77,7 +77,7 @@ whole design, so it is worth being explicit about what it rules out:
 | The PocketBase superuser email **and** password | `/opt/openscreengen/.pb-superuser` on the box, chmod 600. Both halves: the address is what the password guards, and the dashboard URL is in this file. `.pb-superuser` is gitignored as a backstop |
 | The SSH key for the VPS | Outside this repo entirely. See [Deploying](#deploying) |
 | Google / GitHub OAuth client **secrets** | Not needed at all — see [Sign-in](#sign-in) |
-| A Caddy `basic_auth` bcrypt hash | On the box, in the Caddyfile there |
+| A Caddy `basic_auth` bcrypt hash, if you add one | On the box, in the Caddyfile there |
 | `pb-data/` | The box. It is gitignored, and it is the one thing here that cannot be recreated |
 | The update server's admin token | `UPDATES_ADMIN_TOKEN` in `/opt/openscreengen/.env` on the box, and the GitHub secret of the same name that the publishing CI jobs read |
 
@@ -432,8 +432,9 @@ A second container, ~250 lines, one job: pass MCP requests between an AI client
 and an open editor tab.
 
 ```
-  Claude Code ──POST /mcp/<code>──►   relay   ──SSE /tab/<code>──►  editor tab
-              ◄─────── JSON ────────         ◄── POST .../reply ───
+  Claude Code ──POST /mcp ─────────►   relay   ──SSE /tab ──────►  editor tab
+   Authorization: Bearer <code>     (X-Relay-Code: <code> on the tab's two routes)
+              ◄─────── JSON ────────         ◄── POST /tab/reply ───
 ```
 
 The desktop app needs none of it — it opens a socket on `127.0.0.1` and hands
@@ -450,9 +451,21 @@ What it means for this box:
 - **Its own hostname**, `mcp.openscrgen.app`, which needs its own explicit
   unproxied A record exactly like `pb` does, and its own site block in the
   neighbour's Caddyfile (both are in `shared-caddy.Caddyfile`).
-- **One proxy requirement**: `/tab/*` must not be buffered, which is what
-  `flush_interval -1` in that block is for. Get it wrong and the stream is
+- **One proxy requirement**: `/tab` and `/tab/*` must not be buffered, which is
+  what `flush_interval -1` in that block is for. Get it wrong and the stream is
   silent rather than broken, which reads as a hung AI client.
+- **Limits that keep it from taking the box down.** The container has
+  `mem_limit: 256m`, 0.5 CPU and a process cap, so a flood ends in this one
+  container restarting. Inside it: nothing is read from a caller before the code
+  names a connected tab, an ordinary call is capped at 2 MiB (`upload_asset`
+  alone gets 32 MiB), every body counts against one shared 96 MiB budget, and
+  each address has a cap on open streams, new streams per minute, calls per
+  minute and guesses per minute. Caddy adds `request_body { max_size }` in front.
+  The numbers and the knobs are in [mcp-relay/README.md](mcp-relay/README.md).
+- **The code is a credential, and is kept out of logs.** Caddy's access log
+  rewrites `/mcp/<code>`, `/tab/<code>` and `?t=<ticket>` to the route without
+  the secret, and the header forms never reach it. A code that has a live stream
+  cannot be taken over from another address.
 - **Turn it off** by not deploying it: with `NEXT_PUBLIC_MCP_RELAY_URL` unset the
   web build has no MCP feature at all. Stopping the container is also safe on its
   own; the editor shows the connection as offline and everything else is
@@ -677,12 +690,16 @@ right.
 files under it and `/api/openscreengen/dash/*` are already proxied along with
 everything else PocketBase serves.
 
-If you have uncommented the `basic_auth` block in front of `/_/` on the box,
-extend it to the dashboard as well. The `path` matcher takes more than one
-pattern:
+`/_/*` is closed to every address but `PB_ADMIN_ALLOW` (see the Caddyfile). The
+dashboard page itself is static and every route it calls needs a superuser token,
+so it needs no such rule. To close the page to the same addresses anyway, give
+the matcher both patterns:
 
 ```
-@admin path /_/* /dash/*
+@admin_blocked {
+	path /_/* /dash/*
+	not remote_ip {$PB_ADMIN_ALLOW:127.0.0.1}
+}
 ```
 
 On the shared box that edit belongs in the neighbour's repo, in the block
@@ -761,6 +778,116 @@ read returns nothing rather than a 500. The page says all of that on the page,
 because a disk figure nobody can account for is worse than no disk figure.
 
 ---
+
+## Hardening release: deploy order and the transition
+
+This release closes the findings of the security review of the server side. It
+changes how the relay and the signalling server behave, adds PocketBase rate
+limits, closes the PocketBase dashboard to the internet, and redacts the relay's
+credentials from the access log. **Nothing here was deployed by the change that
+added it**; this is the order to do it in, and what to check after each step.
+
+Order matters in two places: the relay container must be rebuilt **before** the
+Caddyfile change (the new Caddy block sends `/tab` and `/tab/reply` to routes the
+old relay does not have), and `PB_ADMIN_ALLOW` must be set **before** the Caddy
+restart if you use the dashboard from the internet.
+
+1. **Test locally.** `cd infra/vps/mcp-relay && npm test`, and `node --check` on
+   each file under `mcp-relay/src` and `update-server/src`. Where a `caddy`
+   binary is available, `caddy validate --config infra/vps/Caddyfile
+   --adapter caddyfile` (needs `PB_ADMIN_ALLOW` unset or set; it has a default).
+   The log filter and `request_body` lines were not run through Caddy when they
+   were written, so this step is the one that matters on the box: do it with
+   `docker compose exec caddy caddy validate ...` before the restart in step 4.
+2. **Back up** `pb-data` (the section below). The migration only changes
+   settings, but the habit is cheap.
+3. **Deploy the containers**, naming the services so nothing else restarts:
+
+   ```bash
+   tar -czf - -C infra/vps mcp-relay update-server pb-migrations pb-hooks docker-compose.yml \
+     | ssh -i "$KEY" "$BOX" 'tar -xzf - -C /opt/openscreengen'
+   ssh -i "$KEY" "$BOX" 'cd /opt/openscreengen && docker compose -f docker-compose.yml -f docker-compose.shared-caddy.yml up -d --build openscreengen-mcp-relay openscreengen-updates'
+   ssh -i "$KEY" "$BOX" 'cd /opt/openscreengen && docker compose -f docker-compose.yml -f docker-compose.shared-caddy.yml restart openscreengen-pocketbase'
+   ```
+
+   The relay **refuses to start** without `POCKETBASE_URL` (the compose file
+   sets it). If it exits at once, `docker compose logs openscreengen-mcp-relay`
+   says so in one line. The PocketBase restart applies the rate limit migration
+   and loads the tightened avatar allowlist; check `docker compose logs
+   openscreengen-pocketbase | grep -i "rate"` shows no warning.
+4. **Update the Caddy block**, in the neighbour's repo as `shared-caddy.Caddyfile`
+   explains (validate, then restart: `caddy reload` does not work there). Set
+   `PB_ADMIN_ALLOW` in the **neighbour's** `.env` and pass it to its caddy
+   service, or the dashboard at `https://pb.openscrgen.app/_/` answers 403 from
+   everywhere but loopback. To reach it afterwards: add your address (space
+   separated, CIDR allowed) to `PB_ADMIN_ALLOW`, or use an SSH tunnel with the
+   local override's port mapping.
+5. **Check it works.**
+
+   ```bash
+   curl -s https://mcp.openscrgen.app/healthz          # {"ok":true}, no counts
+   curl -s -o /dev/null -w '%{http_code}\n' https://pb.openscrgen.app/_/   # 403 from outside
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://mcp.openscrgen.app/mcp/0123456789abcdef01234567 -d '{}'   # 400 or 200, not a hang
+   ssh "$BOX" 'docker compose exec openscreengen-mcp-relay wget -qO- http://127.0.0.1:8722/healthz'   # counts, from inside only
+   ```
+
+   Then open the editor, connect the MCP pill, and drive a tool from Claude Code;
+   start a live session between two browsers. Read the access log
+   (`/data/access-openscreengen-mcp.log` in the Caddy container) for one of those
+   requests: its `uri` must read `/mcp/` or `/tab/` with no code after it.
+
+### Moving the relay to header codes
+
+The code used to live only in the URL path, which put it in every access log and
+let a second stream on the same code take over. The relay now accepts **both**
+forms, so nothing breaks on deploy:
+
+| Caller | Old form (still works) | New form |
+| --- | --- | --- |
+| AI client | `POST /mcp/<code>` | `POST /mcp` with `Authorization: Bearer <code>` |
+| Editor tab, stream | `GET /tab/<code>` (EventSource) | `GET /tab` with `X-Relay-Code: <code>` (a `fetch` stream: EventSource cannot set a header) |
+| Editor tab, reply | `POST /tab/<code>/reply` | `POST /tab/reply` with `X-Relay-Code: <code>` |
+
+Order, over several releases, because the editor and the AI clients update on
+their own clocks:
+
+1. This release: the relay speaks both. Caddy redacts the path forms in the log.
+2. Editor release: `src/lib/mcp/relayBridge.ts` moves the tab to the header
+   routes and the connect dialog shows the `Bearer` form for new connections.
+   (That file belongs to a different change; this one only makes the server ready.)
+3. When the relay's log shows no `/mcp/` or `/tab/` requests for a couple of
+   weeks (the Caddy log keeps the route), set `RELAY_LEGACY_PATHS=0` in the
+   compose environment and redeploy the relay. The path forms then answer 410.
+
+A code that was ever in a path was logged before this release. Treat those as
+spent: press Disconnect and Connect in the editor to mint a new one.
+
+Rules that apply to both forms now: a code with a live stream cannot be opened
+from a different address (409), a stream is ended after 12 hours and the tab
+reconnects by itself, and an address that guesses codes is slowed down.
+
+### Moving live editing to room-bound tickets
+
+`POST /collab/ticket` now accepts `{"rooms": ["<room id>", ...]}` (up to 8). A
+ticket made that way opens a socket that can join only those rooms; a ticket
+made without it still works and can join any. A user holds at most five tickets
+(the oldest is replaced) and ten sockets, an address twenty. Once the editor in
+use sends the room list, set `COLLAB_REQUIRE_ROOM=1` in the compose environment
+to refuse tickets without one. The client side is
+`src/lib/collab/session.ts`, owned by another change.
+
+### The TURN credentials endpoint is not in this repository
+
+`NEXT_PUBLIC_TURN_ENDPOINT` (read in `src/lib/collab/session.ts`, set from the
+`NEXT_PUBLIC_TURN_ENDPOINT` repository variable in `.github/workflows/deploy.yml`)
+points at a service that mints expiring coturn credentials. Neither that
+service nor the coturn host is in this repository, `docker-compose.yml` runs no
+coturn, and no hook or Worker here answers such a route. What it has to do is
+the documented coturn shared-secret scheme: return `{username: "<expiry
+unix time>:<label>", credential: base64(hmac-sha1(secret, username))}` with an
+expiry of an hour or less, answer only the editor's origin, and rate limit per
+address. Whoever runs it should confirm those three, because a TURN relay that
+hands out long lived credentials to any caller is a free proxy.
 
 ## Checking it works
 
@@ -918,7 +1045,8 @@ Naming the service on that `up` line matters: without it the command rebuilds
 PocketBase too, which is a restart of the database nobody asked for.
 
 There is nothing to back up first and nothing to roll back to — the relay holds
-no state, so a bad deploy is fixed by deploying again. Connected tabs reconnect
+no state, so a bad deploy is fixed by deploying again. Test it before uploading:
+`cd infra/vps/mcp-relay && npm test` (node 20 or newer, nothing to install). Connected tabs reconnect
 on their own within a few seconds; a call in flight during the restart fails with
 a timeout its client can retry.
 
@@ -1096,7 +1224,11 @@ tar czf /root/osg-updates-$(date +%F).tgz -C /opt/openscreengen updates-data
 | `shared-caddy.Caddyfile` | the site block to merge into the neighbour's repo. Never mounted |
 | `Caddyfile` | only for a box of its own (`--profile own-caddy`) |
 | `pocketbase/Dockerfile` | pinned version **and its checksum** — bump them together |
-| `mcp-relay/src/server.js` | the whole relay. No dependencies, no state, no secret |
+| `mcp-relay/src/relay.js` | the relay's routes, limits and body reading. No dependencies, no state, no secret |
+| `mcp-relay/src/collab.js` | live editing's signalling: tickets, the hand rolled WebSocket, rooms |
+| `mcp-relay/src/server.js` | the entry point: reads the environment, listens, shuts down |
+| `mcp-relay/test/` | `npm test` in `mcp-relay/`: frames, tickets, rooms, every cap, the body read before auth |
+| `pb-migrations/1786500000_openscreengen_ratelimit.js` | turns PocketBase's rate limiter on, with a rule for the sign-in routes |
 | `mcp-relay/Dockerfile` | node + one file. Nothing is installed at build time |
 | `update-server/src/server.js` | the update server's routes: the updater's check, the downloads, the admin API |
 | `update-server/src/store.js` | what the update server keeps in `updates-data`, each file written in `tmp/` and renamed into place |

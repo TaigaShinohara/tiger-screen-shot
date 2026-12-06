@@ -22,9 +22,21 @@ which needs no secret, over the Tauri HTTP bridge.
 The Worker asks GitHub for `gist`, which saving projects needs. The editor's
 Website view can ask for `gist public_repo` instead (`/start?scope=...`): it
 publishes the user's app website to a public repository on their account with
-GitHub Pages. Only the scope sets in `ALLOWED_SCOPES` pass; anything else gets
-`gist`. A Worker deployed before this change ignores the parameter, and the
+GitHub Pages. The request names the scope, and the **requesting origin decides
+whether it is given**: `gist public_repo` is granted only to an origin listed
+in `PUBLIC_REPO_ORIGINS`, and every other request, or any other scope string,
+gets `gist`. A Worker deployed before this change ignores the parameter, and the
 Website view then asks the user to paste a token with `public_repo` instead.
+
+## Production and development are separate
+
+`wrangler.toml` has two environments. The top level is **production** and lists
+the deployed editor only. `[env.dev]` is a Worker of its own
+(`osg-github-oauth-dev`) with `http://localhost:9002` allowed and its own GitHub
+OAuth App, so a token that went to a local page belongs to an app with nothing
+else on it. `npm run dev` uses the dev environment. Never add `localhost` to the
+production `ALLOWED_ORIGINS`: the Worker posts the token to whatever origin the
+request names, and anybody can run a server on `localhost`.
 
 ## Cost
 
@@ -71,12 +83,17 @@ when it hits its cap.
 ## Local development
 
 ```bash
-npx wrangler dev          # serves on http://localhost:8787
+npm run dev               # wrangler dev --env dev, on http://localhost:8787
 ```
 
 Then set `NEXT_PUBLIC_GITHUB_OAUTH_PROXY=http://localhost:8787`. For the round
-trip to work locally, add `http://localhost:8787/callback` as the callback URL
-on a second, dev-only OAuth App.
+trip to work locally, create a second, dev-only OAuth App with
+`http://localhost:8787/callback` as its callback URL, put its client id under
+`[env.dev.vars]` in `wrangler.toml`, and its secret in `.dev.vars` next to it
+as `GITHUB_CLIENT_SECRET=...` (never committed).
+
+`npm test` runs the Worker's checks: production refuses localhost, and the scope
+follows the origin.
 
 ## Endpoints
 

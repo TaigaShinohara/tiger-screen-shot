@@ -435,9 +435,8 @@ holds the three commands (`abs_secret_get`, `abs_secret_set`, `abs_secret_delete
   key dialogs say so.
 - The collaboration room key (`cloudLinks.collabKey`) is still in IndexedDB with the project
   link; it is not moved yet.
-- A command added to `generate_handler!` needs no other registration until the ACL manifest
-  from `claude/tauri-acl-event-seal` lands; after that, add the three names to `build.rs` and
-  the capability file as that branch's note says.
+- The three commands are listed in `build.rs` and granted in `capabilities/default.json` only, so the
+  detached panel windows and the assistant windows cannot call them at all.
 
 ## Built-in free AI providers (desktop only)
 

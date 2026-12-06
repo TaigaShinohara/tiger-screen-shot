@@ -10,6 +10,7 @@ mod mcp_server;
 mod migrate;
 mod oauth;
 mod panels;
+mod png_write;
 mod secrets;
 mod settings;
 mod splash;
@@ -17,6 +18,9 @@ mod updater;
 mod store_package;
 mod web_session;
 mod webview_crash;
+
+#[cfg(test)]
+mod acl_manifest;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -92,6 +96,7 @@ pub fn run() {
             splash::abs_app_ready,
             web_session::abs_web_start,
             web_session::abs_web_cancel,
+            web_session::abs_web_agent_event,
             web_session::abs_web_login,
             web_session::abs_web_close,
             web_session::abs_web_clear_sessions,
@@ -178,7 +183,6 @@ pub fn run() {
             // still hidden behind the splash, and make sure its detached panel
             // windows never outlive it.
             panels::register(app.handle());
-            web_session::register(app.handle());
             // Restore the MCP server if the user left it enabled last session.
             mcp_server::register(app.handle());
             // Claude Code and Codex processes the agent started die with the editor.

@@ -106,6 +106,7 @@ import { canOpenAsProject, canvasStillHolds, sameDocument, type RenderedCanvas }
 import { createProjectSaveQueue, NO_PROJECT_SAVE_FAILURES, type ProjectSave } from '@/lib/projectSaveQueue';
 import { listOperationsStrict, summarizeOperation } from '@/lib/ai/operationLog';
 import { LocalSaveRecovery } from './LocalSaveRecovery';
+import { DatabaseClosedBanner } from './DatabaseClosedBanner';
 import { useProjectTabs } from '@/lib/tabs/useProjectTabs';
 import { summarizeProject } from '@/lib/tabs/summary';
 import { nextActiveAfterClose, otherTabIds, tabIdsRightOf, type TabView } from '@/lib/tabs/tabModel';
@@ -1899,8 +1900,8 @@ export function OpenScreenshotGeneratorLayout() {
     let disposed = false;
     let unlisten: () => void = () => {};
     (async () => {
-      const { listen } = await import('@tauri-apps/api/event');
-      unlisten = await listen('abs-open-about', () => setIsAboutOpen(true));
+      const { listenToShell } = await import('@/lib/shellEvents');
+      unlisten = await listenToShell<null>('abs-open-about', () => setIsAboutOpen(true));
       if (disposed) unlisten();
     })();
     return () => {
@@ -2556,12 +2557,19 @@ export function OpenScreenshotGeneratorLayout() {
    * further down, next to the history stack it writes to.
    */
   const remoteArtboardsRef = useRef<(boards: ArtboardState[], name: string | null) => void>(() => {});
+  const keepCollabSafetyRef = useRef<(label: string) => void>(() => {});
   const collab = useCollab({
     viewer: discoverSession?.viewer ?? null,
     token: discoverSession?.token ?? null,
     getBoards: () => artboardsRef.current,
     getProjectName: () => projectNameRef.current,
     onRemote: (boards, name) => remoteArtboardsRef.current(boards, name),
+    keepSafety: (label) => keepCollabSafetyRef.current(label),
+    onRejected: () =>
+      toast({
+        title: 'A large change was not applied',
+        description: 'Someone in the live session removed most of the artboards. Yours are unchanged and a version was kept.',
+      }),
   });
   const collabPublish = collab.publish;
   const collabRef = useRef(collab);
@@ -2985,6 +2993,10 @@ export function OpenScreenshotGeneratorLayout() {
     [scheduleProjectSave, noteVersionCheckpoint]
   );
   remoteArtboardsRef.current = applyRemoteArtboards;
+  keepCollabSafetyRef.current = (label) => {
+    // Read synchronously: the version is of the canvas at this moment.
+    void writeVersion(artboardsRef.current, label, 'safety');
+  };
 
   /** Keep this exact state under a name. Never thinned away afterwards. */
   const handleSaveNamedVersion = async (label: string) => {
@@ -5292,6 +5304,9 @@ export function OpenScreenshotGeneratorLayout() {
         async (projectId, projectName) => {
           await claimProject(projectId, projectName);
           claimed.push(projectId);
+          // Edits still waiting to be written would otherwise miss the safety
+          // version that importBundle keeps of the local row before replacing it.
+          await flushProjectSave();
           opening.open = beginOpen(projectId, { importing: true });
         },
         (write) => (opening.open ? opening.open.write(write) : write())
@@ -5788,6 +5803,9 @@ export function OpenScreenshotGeneratorLayout() {
         beforeWrite: async (projectId, projectName) => {
           await claimProject(projectId, projectName);
           claimed.push(projectId);
+          // Edits still waiting to be written would otherwise miss the safety
+          // version that importBundle keeps of the local row before replacing it.
+          await flushProjectSave();
           opening.open = beginOpen(projectId, { importing: true });
         },
         guardRowWrite: (write) => (opening.open ? opening.open.write(write) : write()),
@@ -12544,6 +12562,8 @@ const generateRandomProjectName = (): string => {
             translationAvailable={translationAvailable}
             className="sticky top-0 z-50 bg-card border-b"
           />
+
+          <DatabaseClosedBanner />
 
           <LocalSaveRecovery failures={localSaveFailures} onRetry={retryLocalSave} onExport={exportLocalRecovery} />
 

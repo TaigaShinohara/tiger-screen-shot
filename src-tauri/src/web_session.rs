@@ -11,21 +11,23 @@
 //!
 //! Two channels:
 //!   - shell -> page: `window.eval` calls `window.__absAgent.dispatch/.cancel`.
-//!   - page -> shell: Tauri events on `WEB_EVENT_CHANNEL`. The main window's
-//!     frontend listens to the same channel for progress/result/error; here we
-//!     only react to `ready` (drive the queued job) and to run completion (hide
-//!     the window again for reuse).
+//!   - page -> shell: the agent calls `abs_web_agent_event` (the only command
+//!     the assistant capability grants; it has no `emit`, so a page cannot fire
+//!     an event at the editor). The provider is read off the calling window's
+//!     label, never off the payload. Rust reacts to `ready` (drive the queued
+//!     job) and to run completion (hide the window again), then forwards
+//!     progress/result/error to every editor window sealed with the shell key
+//!     (event_key.rs), and only for the request that is actually queued.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{
-    AppHandle, Emitter, Listener, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-};
+use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-/// Must match `WEB_EVENT_CHANNEL` in src/lib/ai/webAdapters.ts.
+/// Must match `WEB_EVENT_CHANNEL` in src/lib/ai/webAdapters.ts. Shell -> editor
+/// only, always sealed; the page never emits on it.
 const WEB_EVENT_CHANNEL: &str = "abs-web-event";
 
 /// The injected agent, bundled by `npm run build:assistant-agent`.
@@ -49,6 +51,18 @@ fn provider_url(provider: &str) -> Option<&'static str> {
 
 fn window_label(provider: &str) -> String {
     format!("assistant-{provider}")
+}
+
+/// The provider whose window has this label, or None for any other window.
+/// Exact match against the provider list, so a page cannot name a provider
+/// through its payload and only its own window's label counts.
+fn provider_of_label(label: &str) -> Option<&'static str> {
+    PROVIDERS.iter().map(|(id, _)| *id).find(|id| window_label(id) == label)
+}
+
+/// Send an event to every editor window, sealed with the shell key.
+fn emit_web<R: Runtime>(app: &AppHandle<R>, payload: serde_json::Value) {
+    crate::event_key::emit_to_editors(app, WEB_EVENT_CHANNEL, &payload);
 }
 
 /// Whether a window label belongs to one of the assistant provider windows.
@@ -93,12 +107,12 @@ struct DispatchJob {
     images: Vec<ImageArg>,
 }
 
-/// Shape of the events the injected agent emits. Only the fields we act on.
+/// Shape of the events the injected agent reports. Only the fields we act on.
+/// There is no `provider` here: it comes from the calling window's label.
 #[derive(Deserialize)]
 struct AgentEvent {
     #[serde(rename = "type")]
     kind: String,
-    provider: Option<String>,
     #[serde(rename = "requestId")]
     request_id: Option<String>,
     #[serde(rename = "loggedIn")]
@@ -140,8 +154,8 @@ fn ensure_window<R: Runtime>(
                 .unwrap()
                 .remove(&provider_name);
             if let Some(job) = job {
-                let _ = handle.emit(
-                    WEB_EVENT_CHANNEL,
+                emit_web(
+                    &handle,
                     json!({
                         "type": "error",
                         "provider": provider_name,
@@ -263,8 +277,8 @@ pub async fn abs_web_clear_sessions<R: Runtime>(
         drained
     };
     for job in jobs {
-        let _ = app.emit(
-            WEB_EVENT_CHANNEL,
+        emit_web(
+            &app,
             json!({
                 "type": "error",
                 "requestId": job.request_id,
@@ -441,8 +455,48 @@ unsafe fn read_stream_bytes(
     Ok(buf)
 }
 
-fn on_agent_event<R: Runtime>(app: &AppHandle<R>, event: AgentEvent) {
-    let Some(provider) = event.provider else { return };
+/// Event types the agent may report. Anything else is dropped before it can
+/// reach the editor.
+const AGENT_EVENT_KINDS: &[&str] = &["ready", "progress", "result", "error", "need-login"];
+
+/// Whether a report is for the request queued for its provider. Progress, result
+/// and error go on to the editor only then: a page that guesses at a request id
+/// (or reports after the run was cancelled) is not passed on.
+fn is_for_queued_request(pending: &HashMap<String, PendingJob>, provider: &str, request_id: Option<&str>) -> bool {
+    match (pending.get(provider), request_id) {
+        (Some(job), Some(rid)) => job.request_id == rid,
+        _ => false,
+    }
+}
+
+/// The agent's report channel. Only an assistant window may call it (the
+/// capability grants it to those and Rust checks the label again), and the
+/// provider is that window's.
+#[tauri::command]
+pub fn abs_web_agent_event<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::Window<R>,
+    event: serde_json::Value,
+) -> Result<(), String> {
+    let provider = provider_of_label(window.label()).ok_or("only an assistant window reports here")?;
+    let parsed: AgentEvent = serde_json::from_value(event.clone()).map_err(|e| e.to_string())?;
+    if !AGENT_EVENT_KINDS.contains(&parsed.kind.as_str()) {
+        return Err("unknown event type".into());
+    }
+    let state = app.state::<WebSessionState>();
+    let queued = is_for_queued_request(&state.pending.lock().unwrap(), provider, parsed.request_id.as_deref());
+    let forward = queued && matches!(parsed.kind.as_str(), "progress" | "result" | "error");
+    on_agent_event(&app, provider, parsed);
+    if forward {
+        let mut payload = event;
+        payload["provider"] = serde_json::Value::String(provider.to_string());
+        emit_web(&app, payload);
+    }
+    Ok(())
+}
+
+fn on_agent_event<R: Runtime>(app: &AppHandle<R>, provider: &str, event: AgentEvent) {
+    let provider = provider.to_string();
     let state = app.state::<WebSessionState>();
 
     // Only a finished run (result, or any error other than "sign in first")
@@ -488,8 +542,8 @@ fn on_agent_event<R: Runtime>(app: &AppHandle<R>, event: AgentEvent) {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
-                let _ = app.emit(
-                    WEB_EVENT_CHANNEL,
+                emit_web(
+                    app,
                     json!({ "type": "need-login", "provider": provider, "requestId": job.request_id }),
                 );
             }
@@ -531,12 +585,3 @@ fn on_agent_event<R: Runtime>(app: &AppHandle<R>, event: AgentEvent) {
     }
 }
 
-/// Register the page -> shell listener. Call once from `setup`.
-pub fn register<R: Runtime>(app: &AppHandle<R>) {
-    let handle = app.clone();
-    app.listen_any(WEB_EVENT_CHANNEL, move |event| {
-        if let Ok(parsed) = serde_json::from_str::<AgentEvent>(event.payload()) {
-            on_agent_event(&handle, parsed);
-        }
-    });
-}

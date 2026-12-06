@@ -1062,3 +1062,35 @@ test('a project on its way to another window is turned down here until it has go
     locks.restore();
   }
 });
+
+// ------------------------------------------------------- review follow-ups
+
+import { mayWriteProject } from '@/lib/tabs/projectLocks';
+
+test('a browser whose lock request fails can still write the project it was granted', async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const broken = {
+    async request() { throw new DOMException('The lock request is aborted', 'SecurityError'); },
+    async query() { return { held: [] }; },
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { locks: broken }, configurable: true });
+  try {
+    assert.equal(await holdProjectLock('unanswerable'), true);
+    assert.equal(mayWriteProject('unanswerable'), true, 'granted must mean saves are not refused');
+    releaseProjectLock('unanswerable');
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'navigator', before);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+});
+
+test('saving an empty undo stack removes the stale one instead of leaving it', async () => {
+  const memory = memoryUndoStorage();
+  const store = storeFor(memory.storage, 'w');
+  await store.save('p', undoOf([entry(10, 'Open'), entry(10, 'Move')]));
+  assert.equal(memory.stacks.size, 1);
+  await store.save('p', undoOf([], 0));
+  assert.equal(memory.stacks.size, 0);
+  assert.equal(memory.entries.size, 0);
+  assert.equal(await store.load('p'), null);
+});

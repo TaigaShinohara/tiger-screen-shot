@@ -130,6 +130,10 @@ pub struct McpStatus {
     pub running: bool,
     pub port: Option<u16>,
     pub url: Option<String>,
+    /// The usual port was taken and the server is on another one. Clients set
+    /// up for the usual port will not find it, so the page says so.
+    #[serde(rename = "movedFromDefault")]
+    pub moved_from_default: bool,
 }
 
 impl McpStatus {
@@ -138,10 +142,11 @@ impl McpStatus {
             running: true,
             port: Some(port),
             url: Some(format!("http://127.0.0.1:{port}/mcp")),
+            moved_from_default: port != DEFAULT_PORT,
         }
     }
     fn stopped() -> Self {
-        McpStatus { running: false, port: None, url: None }
+        McpStatus { running: false, port: None, url: None, moved_from_default: false }
     }
 }
 
@@ -186,7 +191,13 @@ fn start<R: Runtime>(app: &AppHandle<R>, state: &McpState) -> Result<McpStatus, 
         }
     }
 
-    external_token(app, state)?;
+    // The credential for other programs is not a precondition of the server:
+    // the built-in agent has a token of its own, and a damaged credential file
+    // must not keep it from starting. Without a token no external client is
+    // let in (see `authorized`), and reading the connection settings reports it.
+    if let Err(error) = external_token(app, state) {
+        eprintln!("The MCP credential for external clients is unavailable: {error}");
+    }
     let (server, port) = bind_server()?;
     let server = Arc::new(server);
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -333,7 +344,12 @@ fn bearer_matches<'a>(auth_values: impl IntoIterator<Item = &'a str>, token: Opt
     };
     let expected = format!("Bearer {token}");
     let values: Vec<_> = auth_values.into_iter().collect();
-    values.len() == 1 && values[0] == expected
+    values.len() == 1 && constant_time_eq(values[0].as_bytes(), expected.as_bytes())
+}
+
+/// Equal bytes, in a time that does not depend on where they first differ.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
 /// External clients use a different credential from the privileged built-in agent.
@@ -360,7 +376,43 @@ fn external_token<R: Runtime>(app: &AppHandle<R>, state: &McpState) -> Result<St
 }
 
 fn load_external_token(path: &std::path::Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(value) => {
+            // A trailing newline (an editor, a copy) is not a different token.
+            let value = value.trim();
+            if is_token(value) {
+                restrict_to_owner(path);
+                return Ok(value.to_string());
+            }
+            // Empty, cut short or otherwise damaged: a new one, put in place
+            // whole. Failing closed here left the agent and every client
+            // unable to start until someone deleted the file by hand.
+            replace_token_file(path)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => replace_token_file(path),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn is_token(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[cfg(unix)]
+fn restrict_to_owner(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_to_owner(_path: &std::path::Path) {}
+
+/// Writes a new token to a private temporary file and renames it over `path`,
+/// so a reader never sees half a token and a crash leaves the old file intact.
+fn replace_token_file(path: &std::path::Path) -> Result<String, String> {
     use std::io::Write;
+    let token = fresh_token();
+    let temporary = path.with_extension(format!("tmp-{}", &fresh_token()[..16]));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -368,48 +420,23 @@ fn load_external_token(path: &std::path::Path) -> Result<String, String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(path) {
-        Ok(mut file) => {
-            let token = fresh_token();
-            file.write_all(token.as_bytes()).map_err(|e| e.to_string())?;
-            Ok(token)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            let value = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("The MCP credential file is invalid".into());
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-            }
-            Ok(value)
-        }
-        Err(e) => Err(e.to_string()),
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(token.as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.to_string());
     }
+    Ok(token)
 }
 
-/// 128 bits of OS randomness in a 64-character string. RandomState seeds its
-/// SipHash key from the OS random source once per thread and steps it for each
-/// new instance, so the four words stretch that one 128-bit key rather than
-/// adding to it. Plenty for a local bearer token, and it saves a dependency.
+/// 256 bits from the system random source, as 64 hex digits (the same source
+/// event_key.rs seals events with).
 fn fresh_token() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    (0..4u64)
-        .map(|round| {
-            let mut hasher = RandomState::new().build_hasher();
-            hasher.write_u64(round);
-            hasher.write_u128(nanos);
-            hasher.write_u32(std::process::id());
-            format!("{:016x}", hasher.finish())
-        })
-        .collect()
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the system random source is unavailable");
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn handle_request<R: Runtime>(
@@ -580,16 +607,41 @@ fn bridge_request<R: Runtime>(
 #[tauri::command]
 pub fn abs_mcp_write_png<R: Runtime>(
     app: AppHandle<R>,
+    window: tauri::Window<R>,
     directory: Option<String>,
     file_name: String,
     data_base64: String,
 ) -> Result<String, String> {
+    require_editor(&window)?;
     // Only the sessions lock, and no lock of ours is held here.
     let live = crate::claude_code::live_folders(&app);
     if let Some(problem) = mcp_export_problem(directory.as_deref(), &live) {
         return Err(problem.to_string());
     }
-    write_png(&app, directory, file_name, data_base64)
+    // The app's own folder, or one the user picked in the Export dialog: an
+    // MCP client cannot name any other place on the disk.
+    match directory.filter(|dir| !dir.trim().is_empty()) {
+        Some(dir) => {
+            let dir = std::path::PathBuf::from(dir.trim());
+            if !crate::png_write::in_picked_scope(&app, &dir) {
+                return Err(EXPORT_NOT_PICKED.to_string());
+            }
+            crate::png_write::write_png(&dir, false, &file_name, &data_base64)
+        }
+        None => crate::png_write::write_png(&crate::png_write::default_export_dir(&app)?, true, &file_name, &data_base64),
+    }
+}
+
+const EXPORT_NOT_PICKED: &str = "that folder was not chosen in the Export dialog, so nothing is saved there; leave the folder out to save to Downloads, or pick it in Export first";
+
+/// The page that exports is an editor window. The commands that write to disk
+/// answer nobody else, whatever a capability says.
+fn require_editor<R: Runtime>(window: &tauri::Window<R>) -> Result<(), String> {
+    if crate::settings::is_editor_window(window.label()) {
+        Ok(())
+    } else {
+        Err("only the editor can save an export".to_string())
+    }
 }
 
 /// Why an MCP export may not go to `directory`, or None. Blank or missing
@@ -598,51 +650,6 @@ pub fn abs_mcp_write_png<R: Runtime>(
 fn mcp_export_problem(directory: Option<&str>, live: &[std::path::PathBuf]) -> Option<&'static str> {
     let dir = directory.filter(|dir| !dir.trim().is_empty())?;
     crate::code_folders::export_directory_problem(std::path::Path::new(dir), live)
-}
-
-/// The write itself, with no check on the directory, which the user's own
-/// Export dialog picked (abs_write_export_png) or abs_mcp_write_png vetted.
-/// The name is sanitised to a bare `.png` file, so a caller cannot pick the
-/// path apart to write somewhere unexpected.
-fn write_png<R: Runtime>(
-    app: &AppHandle<R>,
-    directory: Option<String>,
-    file_name: String,
-    data_base64: String,
-) -> Result<String, String> {
-    use base64::Engine;
-    use std::path::PathBuf;
-
-    let dir: PathBuf = match directory.filter(|d| !d.trim().is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => app
-            .path()
-            .download_dir()
-            .map_err(|e| format!("could not find your Downloads folder: {e}"))?
-            .join("Open Screenshot Generator"),
-    };
-
-    // Keep the caller to a file name: no separators, no traversal, always .png.
-    let base = file_name.rsplit(['/', '\\']).next().unwrap_or_default();
-    // `is_char_boundary` is not optional: slicing 4 bytes off the end of a name
-    // like "Écran.png" would land mid-codepoint and panic, and the release
-    // profile aborts on panic, so one artboard named in a non-ASCII language
-    // would take the whole app down.
-    let base = match base.len().checked_sub(4) {
-        Some(cut) if base.is_char_boundary(cut) && base[cut..].eq_ignore_ascii_case(".png") => &base[..cut],
-        _ => base,
-    };
-    let stem = base.replace([':', '*', '?', '"', '<', '>', '|'], "_");
-    let stem = if stem.trim().is_empty() { "artboard".to_string() } else { stem };
-
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(data_base64.as_bytes())
-        .map_err(|e| format!("the image data was not valid base64: {e}"))?;
-
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let path = dir.join(format!("{stem}.png"));
-    std::fs::write(&path, bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
-    Ok(path.to_string_lossy().into_owned())
 }
 
 /// One folder segment, or `None` when nothing usable is left of it.
@@ -675,6 +682,7 @@ fn export_subdir_segment(raw: &str) -> Option<String> {
 #[tauri::command]
 pub fn abs_write_export_png<R: Runtime>(
     app: AppHandle<R>,
+    window: tauri::Window<R>,
     directory: String,
     subdirectory: Option<String>,
     file_name: String,
@@ -682,25 +690,22 @@ pub fn abs_write_export_png<R: Runtime>(
 ) -> Result<String, String> {
     use std::path::PathBuf;
 
-    let mut dir = PathBuf::from(directory.trim());
+    require_editor(&window)?;
+    let dir = PathBuf::from(directory.trim());
     if dir.as_os_str().is_empty() {
         return Err("no export folder was given".to_string());
     }
-    if let Some(segment) = subdirectory.as_deref().and_then(export_subdir_segment) {
-        dir.push(segment);
+    // The folder the user picked in the Export dialog, which put it in the fs
+    // scope. The page cannot name a folder it was not given.
+    if !crate::png_write::in_picked_scope(&app, &dir) {
+        return Err(EXPORT_NOT_PICKED.to_string());
     }
-
-    // Delegating keeps the name sanitising, the create_dir_all and the base64
-    // decode in one place. A second copy of that rule would drift, and it is
-    // the rule that stops a caller writing outside the folder it was handed.
     // Not through abs_mcp_write_png's guard: the user picked this folder, and
     // saving fastlane screenshots into their own repo is theirs to do.
-    write_png(
-        &app,
-        Some(dir.to_string_lossy().into_owned()),
-        file_name,
-        data_base64,
-    )
+    match subdirectory.as_deref().and_then(export_subdir_segment) {
+        Some(segment) => crate::png_write::write_png(&dir.join(segment), true, &file_name, &data_base64),
+        None => crate::png_write::write_png(&dir, false, &file_name, &data_base64),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -781,11 +786,9 @@ pub fn apply_enabled<R: Runtime>(app: &AppHandle<R>, enabled: bool) {
         stop_if_unused(app, &state, false);
         McpStatus::stopped()
     };
-    // Stamped like the bridged requests: the assistant windows may emit events
-    // too, and a forged status would put their URL into the setup guides.
-    let mut payload = serde_json::to_value(&status).unwrap_or_default();
-    payload["nonce"] = Value::String(bridge_nonce(app));
-    let _ = app.emit("abs-mcp-status", payload);
+    // Sealed with the shell key: the assistant windows load third-party sites
+    // and a forged status would put their URL into the setup guides.
+    crate::event_key::emit_to_editors(app, "abs-mcp-status", &status);
 }
 
 /// Start the server for the app's own agent (claude_code.rs, codex.rs), which
@@ -883,9 +886,44 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        std::fs::write(&path, "corrupted").unwrap();
-        assert!(load_external_token(&path).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_credential_file_is_replaced_and_a_trailing_newline_is_not_damage() {
+        let dir = std::env::temp_dir().join(format!("osg-mcp-auth-damaged-{}", fresh_token()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("credential");
+        let first = load_external_token(&path).unwrap();
+
+        std::fs::write(&path, format!("{first}\n")).unwrap();
+        assert_eq!(load_external_token(&path).unwrap(), first);
+
+        for damaged in ["", "corrupted", &first[..40], "zz".repeat(32).as_str()] {
+            std::fs::write(&path, damaged).unwrap();
+            let replaced = load_external_token(&path).unwrap();
+            assert!(is_token(&replaced), "{damaged:?}");
+            assert_ne!(replaced, first);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), replaced);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            }
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "no temporary file is left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tokens_are_random_and_compared_in_constant_time() {
+        let (a, b) = (fresh_token(), fresh_token());
+        assert!(is_token(&a) && is_token(&b));
+        assert_ne!(a, b);
+        assert!(constant_time_eq(a.as_bytes(), a.as_bytes()));
+        assert!(!constant_time_eq(a.as_bytes(), b.as_bytes()));
+        assert!(!constant_time_eq(b"abc", b"abcd"));
     }
 
     #[test]

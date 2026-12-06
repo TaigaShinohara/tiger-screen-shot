@@ -23,4 +23,4 @@ EXPOSE 8722
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8722/healthz || exit 1
 
-CMD ["node", "src/server.js"]
+CMD ["node", "--max-old-space-size=192", "src/server.js"]

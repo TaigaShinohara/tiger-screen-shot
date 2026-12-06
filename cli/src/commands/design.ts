@@ -364,19 +364,20 @@ function resolveApiKey(ctx: CommandContext, provider: ProviderId, baseUrl: strin
   throw usageError(`No API key for ${PROVIDERS[provider].label}`, `Set ${candidates.join(' or ')}, or pass --api-key.`);
 }
 
-function isLocalEndpoint(baseUrl: string): boolean {
+export function isLocalEndpoint(baseUrl: string): boolean {
   const host = hostOf(baseUrl);
   if (!host) return false;
-  const bare = host.split(':')[0];
-  return (
-    bare === 'localhost' ||
-    bare === '0.0.0.0' ||
-    bare.endsWith('.local') ||
-    /^127\./.test(bare) ||
-    /^10\./.test(bare) ||
-    /^192\.168\./.test(bare) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(bare)
-  );
+  // `host` keeps the port and the brackets of an IPv6 literal.
+  const bare = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  if (bare === 'localhost' || bare === '[::1]') return true;
+  // `bare.endsWith('.local')` is a name on this network; "10.evil.com" is a public name.
+  if (/^[^.]+\.local$/i.test(bare)) return true;
+  // Only a complete dotted-quad is an address. A prefix test would take "10.evil.com".
+  const quad = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare);
+  if (!quad) return false;
+  const [a, b, c, d] = quad.slice(1).map(Number);
+  if ([a, b, c, d].some((n) => n > 255)) return false;
+  return a === 0 || a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 function hostOf(url: string): string | null {

@@ -38,6 +38,17 @@ export function openSealed<T>(payload: unknown, key: string): { value: T } | und
 }
 
 /**
+ * Sends an event to the app's other windows, sealed with the same key, for the
+ * buses the windows keep between themselves (project tabs, detached panels).
+ * Only a window that can hold the key can send one a listener will believe.
+ */
+export async function emitSealed(event: string, payload: unknown): Promise<void> {
+  const key = await shellEventKey();
+  const { emit } = await import('@tauri-apps/api/event');
+  await emit(event, { k: key, d: payload });
+}
+
+/**
  * Listens for a sealed shell event. `target` narrows it to one window the way
  * `WebviewWindow.listen` does. Returns the unlisten function.
  */

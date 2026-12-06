@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "assistant",
-  "description": "Lets the injected agent, running on the signed-in provider sites inside the hidden assistant-* windows, report progress and results back to the app over Tauri events. Emit only; the pages get no other Tauri access.",
-  "windows": ["assistant-*"],
+  "description": "Lets the injected agent, running on the signed-in provider sites inside the hidden assistant-* windows, report progress and results to the app. It gets one command, abs_web_agent_event, and no event access at all: it cannot emit, so a page there cannot forge an event at the editor, and it cannot listen. Rust reads the provider off the calling window's label and forwards a report to the editor, sealed, only for the request it queued (web_session.rs). The pages get no other Tauri access.",
+  "windows": [
+    "assistant-*"
+  ],
   "remote": {
     "urls": [
       "https://claude.ai/*",
@@ -17,5 +19,7 @@
       "https://chat.z.ai/*"
     ]
   },
-  "permissions": ["core:event:allow-emit"]
+  "permissions": [
+    "allow-abs-web-agent-event"
+  ]
 }

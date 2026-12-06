@@ -105,8 +105,11 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
 function listen(): Promise<void> {
   if (listening || !isTauri()) return listening ?? Promise.resolve();
   listening = (async () => {
-    const { listen: tauriListen } = await import('@tauri-apps/api/event');
-    await tauriListen<RustEvent>(GROWTH_BROWSER_EVENT, ({ payload }) => {
+    // Sealed by Rust with the shell key: a page in the Growth browser, or a
+    // third-party site in an assistant window, cannot forge a `key-file`
+    // event and hand the app a key of its own choosing (shellEvents.ts).
+    const { listenToShell } = await import('@/lib/shellEvents');
+    await listenToShell<RustEvent>(GROWTH_BROWSER_EVENT, (payload) => {
       switch (payload.type) {
         case 'page':
           update({ url: payload.url, loading: payload.phase === 'started' });

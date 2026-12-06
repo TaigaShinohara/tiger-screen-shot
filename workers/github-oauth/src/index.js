@@ -25,13 +25,14 @@
 const GITHUB_AUTHORIZE = 'https://github.com/login/oauth/authorize';
 const GITHUB_TOKEN = 'https://github.com/login/oauth/access_token';
 /**
- * Gist access, which saving projects needs, unless the app asks for one of the
- * other scope sets here: the Website view asks for public_repo as well, to
- * publish the user's app website to GitHub Pages. Anything else gets gist.
+ * Gist access, which saving projects needs, unless the app asks for the wider
+ * scope set and its origin is one PUBLIC_REPO_ORIGINS names: the Website view
+ * asks for public_repo as well, to publish the user's app website to GitHub
+ * Pages. Anything else gets gist.
  * Must match githubScope in src/lib/account/providers/github.ts.
  */
 const SCOPE = 'gist';
-const ALLOWED_SCOPES = new Set(['gist', 'gist public_repo']);
+const WIDE_SCOPE = 'gist public_repo';
 /** Must match MESSAGE_SOURCE in src/lib/account/providers/github.ts. */
 const MESSAGE_SOURCE = 'abs-github-oauth';
 
@@ -51,12 +52,26 @@ export default {
   },
 };
 
+function list(value) {
+  return String(value || '')
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /** Origins allowed to start a sign-in and receive a token. */
 function allowedOrigins(env) {
-  return String(env.ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
+  return list(env.ALLOWED_ORIGINS);
+}
+
+/**
+ * The scope this origin may be given. The request names what it wants; the
+ * origin decides what it gets, so a page that is only trusted to save projects
+ * cannot ask its way into write access to public repositories.
+ */
+export function scopeFor(env, origin, asked) {
+  if (asked === WIDE_SCOPE && list(env.PUBLIC_REPO_ORIGINS).includes(origin)) return WIDE_SCOPE;
+  return SCOPE;
 }
 
 /**
@@ -91,8 +106,7 @@ function handleStart(request, env, url) {
   const authorize = new URL(GITHUB_AUTHORIZE);
   authorize.searchParams.set('client_id', env.GITHUB_CLIENT_ID);
   authorize.searchParams.set('redirect_uri', `${url.origin}/callback`);
-  const asked = url.searchParams.get('scope');
-  authorize.searchParams.set('scope', asked && ALLOWED_SCOPES.has(asked) ? asked : SCOPE);
+  authorize.searchParams.set('scope', scopeFor(env, state.o, url.searchParams.get('scope')));
   authorize.searchParams.set('state', raw);
   return Response.redirect(authorize.toString(), 302);
 }

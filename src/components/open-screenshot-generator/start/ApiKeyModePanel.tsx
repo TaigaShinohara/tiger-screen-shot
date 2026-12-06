@@ -27,6 +27,7 @@ import {
   isLocalEndpoint,
   listCompatibleModels,
   loadAiSettings,
+  insecureKeyProblem,
   normalizeBaseUrl,
   presetForBaseUrl,
   saveAiSettings,
@@ -155,8 +156,9 @@ export function ApiKeyModePanel({
     ? models.find((m) => m.id === model)?.vision === true
     : looksLikeVisionModel(model);
 
+  const insecure = custom ? insecureKeyProblem(normalized, keyInUse) : null;
   const ready = custom
-    ? normalized.length > 0 && model.trim().length > 0 && (local || keyInUse.length > 0)
+    ? !insecure && normalized.length > 0 && model.trim().length > 0 && (local || keyInUse.length > 0)
     : apiKey.trim().length > 0;
 
   /**
@@ -363,6 +365,7 @@ export function ApiKeyModePanel({
                   sees images
                 </span>
               )}
+              {insecure && <span className="text-xs text-destructive">{insecure}</span>}
               {modelsNote && <span className="text-xs text-muted-foreground">{modelsNote}</span>}
             </div>
           </div>

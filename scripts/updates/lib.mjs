@@ -56,6 +56,23 @@ export function decodeMinisign(value) {
   return decoded.startsWith('untrusted comment:') ? decoded : null;
 }
 
+/**
+ * The version a signature is bound to, or null when it carries none.
+ *
+ * Tauri 2.12 and later put `version:<x.y.z>` in the signature's trusted
+ * comment, which the signing key covers. The app, built with
+ * `requireSignedVersion`, refuses an update whose signed version differs from
+ * the one the server announces, so a downgrade cannot be passed off as an
+ * upgrade.
+ */
+export function signedVersion(signature) {
+  const text = decodeMinisign(signature);
+  if (!text) return null;
+  const comment = text.split('\n').find((line) => line.startsWith('trusted comment:'));
+  const match = comment?.match(/(?:^|\s)version:([^\s]+)\s*$/);
+  return match ? match[1] : null;
+}
+
 /** The updater public key, checked: the content of the `.key.pub` file `tauri signer generate` wrote. */
 export function checkPublicKey(value) {
   const key = String(value ?? '').trim();
@@ -74,6 +91,11 @@ export function updaterOverlay({ updatesUrl, publicKey }) {
       updater: {
         pubkey: publicKey,
         endpoints: [endpointTemplate(updatesUrl)],
+        // The installed app refuses an update whose signature does not carry
+        // the version the server announces. Every payload this release flow
+        // publishes is checked for that in buildManifest, so the flag cannot
+        // lock users out of a release made here.
+        requireSignedVersion: true,
       },
     },
   };
@@ -226,6 +248,13 @@ export function buildManifest({ version, pubDate, notes, critical = false, downl
       const known = files.get(entry.file);
       if (known && (known.sha256 !== entry.sha256 || known.size !== entry.size)) {
         throw new Error(`Two different files are both called ${entry.file}`);
+      }
+      const bound = signedVersion(entry.signature);
+      if (bound !== version) {
+        throw new Error(
+          `${entry.file} is signed ${bound ? `for version ${bound}` : 'without a version'}, not ${version}. ` +
+            'Build it with Tauri CLI 2.12 or later (and pass --app-version when signing by hand).'
+        );
       }
       files.set(entry.file, entry);
       for (const key of entry.keys) {

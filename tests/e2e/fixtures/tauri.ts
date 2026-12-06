@@ -135,6 +135,23 @@ export class TauriHarness {
     }, cmd);
   }
 
+  /**
+   * Deliver an event the way a page would emit it: bare, with no shell key.
+   * The app must ignore it for every event the shell seals.
+   */
+  async emitForged(event: string, payload: unknown): Promise<void> {
+    if (!this.enabled) return;
+    await this.page.evaluate(
+      (arg) => {
+        const state = (window as unknown as {
+          __E2E_TAURI__?: { emitForged: (e: string, p: unknown) => void };
+        }).__E2E_TAURI__;
+        state?.emitForged(arg.event, arg.payload);
+      },
+      { event, payload }
+    );
+  }
+
   /** Deliver an event as though the Rust side had emitted it. */
   async emitFromBackend(event: string, payload: unknown): Promise<void> {
     if (!this.enabled) return;

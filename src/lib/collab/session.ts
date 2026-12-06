@@ -37,6 +37,8 @@ import { notifyMediaChanged } from '@/lib/mediaStore';
 import type { ArtboardState } from '@/types/artboard';
 import { roomIdFor } from './links';
 import type { CollabPeer, CollabStatus, CollabUser } from './types';
+import { decideSeed, SEED_GRACE_MS } from './seed';
+import { isMassRemoval, isValidAssetId } from './validate';
 import { isEmptyDoc, LOCAL_ORIGIN, readArtboards, writeArtboards } from './ydoc';
 
 /**
@@ -77,8 +79,10 @@ const STUN_URLS = (process.env.NEXT_PUBLIC_STUN_URLS ?? 'stun:stun.l.google.com:
 const APPLY_DEBOUNCE_MS = 40;
 /** A pointer moves continuously; this is how often that is told to the room. */
 const CURSOR_THROTTLE_MS = 60;
-/** How long to wait for somebody else's document before seeding our own. */
-const SEED_GRACE_MS = 2_500;
+/** How often the seeding decision is looked at again while it says wait. */
+const SEED_POLL_MS = 500;
+/** Do not keep a safety version more often than this while remote edits arrive. */
+const SAFETY_EVERY_MS = 5 * 60_000;
 /** How often the signalling connection is checked. */
 const WATCHDOG_MS = 5_000;
 /**
@@ -156,8 +160,10 @@ export class CollabSignInRequiredError extends Error {
  *
  * The ticket rather than the token is what goes in the WebSocket URL, and the
  * difference matters: a URL is written to proxy logs and browser history, so
- * whatever is in it must be worthless a minute later. The ticket is single use,
- * expires in a minute, and grants nothing but an introduction.
+ * whatever is in it must be worth little later. The ticket expires in fifteen
+ * minutes, can be used again until then (a reconnect has to present it again,
+ * see TICKET_TTL_MS in infra/vps/mcp-relay/src/collab.js), and grants nothing
+ * but an introduction.
  *
  * A server with no PocketBase configured answers "auth off" and everything
  * still works, which is what makes a local dev box possible.
@@ -206,6 +212,14 @@ export interface CollabSessionOptions {
   onRemote: (boards: ArtboardState[], projectName: string | null) => void;
   onPeers: (peers: CollabPeer[]) => void;
   onStatus: (status: CollabStatus) => void;
+  /**
+   * Keep the canvas as it stands as a version, before the room's document is
+   * put over it or this canvas is written into the room. Must read the canvas
+   * synchronously; the write may finish later.
+   */
+  keepSafety?: (label: string) => void;
+  /** The room's document was NOT applied, and why. */
+  onRejected?: (reason: 'mass-removal') => void;
 }
 
 export class CollabSession {
@@ -225,6 +239,12 @@ export class CollabSession {
   private reopening = false;
   private cursorAt = 0;
   private destroyed = false;
+  private seedTimer: ReturnType<typeof setInterval> | null = null;
+  /** True from the join until the empty room has been seeded or turned out to have a document. */
+  private seedPending = true;
+  private lastSafetyAt = 0;
+  /** The room's document has been put on the canvas once, so a later drop is a change and not the join. */
+  private applied = false;
   /** Asset ids already looked for, so a missing one is chased once, not forever. */
   private readonly triedAssets = new Set<string>();
   private assetMetaPromise: Promise<Map<string, Record<string, unknown>>> | null = null;
@@ -289,15 +309,45 @@ export class CollabSession {
     if (!isEmptyDoc(this.doc)) this.emitRemote();
     this.options.onStatus('live');
 
-    // Then the seeding decision, once peers have had a moment to answer.
-    setTimeout(() => {
-      if (this.destroyed) return;
-      if (isEmptyDoc(this.doc)) {
-        writeArtboards(this.doc, this.options.getInitialBoards(), this.options.getProjectName());
-      }
-    }, SEED_GRACE_MS);
+    // Then the seeding decision. Not a fixed delay: a peer's document can take
+    // longer than that on a slow line, and seeding an older snapshot meanwhile
+    // makes both sides create the same board and one of them is lost whole.
+    this.startSeeding();
 
     this.startWatchdog();
+  }
+
+  private startSeeding(): void {
+    const startedAt = Date.now();
+    const tick = () => {
+      if (this.destroyed) return;
+      const conns = (this.provider?.signalingConns ?? []) as Array<{ connected?: boolean }>;
+      const room = this.provider?.room as
+        | { webrtcConns?: Map<string, unknown>; bcConns?: Set<string>; synced?: boolean }
+        | undefined;
+      const awarenessPeers = Math.max(0, ((this.awareness?.getStates?.() as Map<number, unknown> | undefined)?.size ?? 1) - 1);
+      const peerCount = Math.max(awarenessPeers, room?.webrtcConns?.size ?? 0, room?.bcConns?.size ?? 0);
+      const decision = decideSeed({
+        docEmpty: isEmptyDoc(this.doc),
+        peerCount,
+        peersSynced: room?.synced === true,
+        signalingUp: conns.length > 0 && conns.every((conn) => conn.connected),
+        elapsedMs: Date.now() - startedAt,
+      });
+      if (decision === 'wait') return;
+      if (this.seedTimer) clearInterval(this.seedTimer);
+      this.seedTimer = null;
+      this.seedPending = false;
+      if (decision === 'seed') {
+        this.options.keepSafety?.('Before joining a live session');
+        writeArtboards(this.doc, this.options.getInitialBoards(), this.options.getProjectName());
+      }
+    };
+    setTimeout(() => {
+      if (this.destroyed) return;
+      tick();
+      if (this.seedPending) this.seedTimer = setInterval(tick, SEED_POLL_MS);
+    }, SEED_GRACE_MS);
   }
 
   /**
@@ -381,6 +431,9 @@ export class CollabSession {
   /** The canvas changed here. Push it, as one transaction. */
   publish(boards: ArtboardState[], projectName?: string): void {
     if (this.destroyed || !this.doc) return;
+    // Still waiting to learn whether a peer holds the room's document: writing
+    // now is the same race as seeding early. The canvas goes in once it is decided.
+    if (this.seedPending && isEmptyDoc(this.doc)) return;
     writeArtboards(this.doc, boards, projectName);
   }
 
@@ -410,6 +463,7 @@ export class CollabSession {
     this.destroyed = true;
     if (this.applyTimer) clearTimeout(this.applyTimer);
     if (this.watchdog) clearInterval(this.watchdog);
+    if (this.seedTimer) clearInterval(this.seedTimer);
     try {
       this.awareness?.off('change', this.handleAwareness);
       this.doc?.off('update', this.handleUpdate);
@@ -438,7 +492,21 @@ export class CollabSession {
   private emitRemote(): void {
     if (this.destroyed) return;
     const boards = readArtboards(this.doc);
+    if (!isEmptyDoc(this.doc)) this.seedPending = false;
+    // A peer deleting every board, or most of them, is not applied silently.
+    // The canvas stays, and the next local edit writes it back into the room.
+    if (this.applied && isMassRemoval(this.options.getInitialBoards(), boards)) {
+      this.options.keepSafety?.('Before a large change from the live session');
+      this.options.onRejected?.('mass-removal');
+      return;
+    }
+    const now = Date.now();
+    if (now - this.lastSafetyAt > SAFETY_EVERY_MS) {
+      this.lastSafetyAt = now;
+      this.options.keepSafety?.('Before applying live session changes');
+    }
     const name = this.doc.getMap('meta').get('name');
+    this.applied = true;
     this.options.onRemote(boards, typeof name === 'string' ? name : null);
     void this.fetchMissingAssets(boards);
   }
@@ -477,7 +545,7 @@ export class CollabSession {
   private async fetchMissingAssets(boards: ArtboardState[]): Promise<void> {
     let wanted: string[];
     try {
-      wanted = collectMediaIds(boards).filter((id) => !this.triedAssets.has(id));
+      wanted = collectMediaIds(boards).filter((id) => isValidAssetId(id) && !this.triedAssets.has(id));
     } catch {
       return;
     }

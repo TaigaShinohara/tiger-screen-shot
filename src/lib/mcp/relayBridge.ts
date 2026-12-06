@@ -30,24 +30,63 @@ export function relayConfigured(): boolean {
 // their client config still works after a reload — a code that changed every
 // refresh would make the feature useless.
 const CODE_KEY = 'osg-mcp-relay-code';
+const CODE_AT_KEY = 'osg-mcp-relay-code-at';
 const ENABLED_KEY = 'osg-mcp-relay-enabled';
 
-/** 128 bits of hex. Stable per browser until the user disconnects. */
-export function getRelayCode(): string {
+/**
+ * How long a code lives. Whoever holds it can call every tool that is not the
+ * desktop agent's, and it ends up in client configs, shell history and logs, so
+ * it is not kept for ever: after this it is replaced, and the client needs the
+ * new link. Disconnecting replaces it at once.
+ */
+export const RELAY_CODE_TTL_MS = 12 * 60 * 60 * 1000;
+
+/** 128 bits of hex, replaced after RELAY_CODE_TTL_MS or on disconnect. */
+export function getRelayCode(now = Date.now()): string {
   if (typeof window === 'undefined') return '';
   const existing = window.localStorage.getItem(CODE_KEY);
-  if (existing && /^[a-f0-9]{24,64}$/.test(existing)) return existing;
+  const born = Number(window.localStorage.getItem(CODE_AT_KEY));
+  // A code from before the expiry existed has no birth time: it counts as old.
+  if (existing && /^[a-f0-9]{24,64}$/.test(existing) && Number.isFinite(born) && born > 0 && now - born < RELAY_CODE_TTL_MS) {
+    return existing;
+  }
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   const code = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   window.localStorage.setItem(CODE_KEY, code);
+  window.localStorage.setItem(CODE_AT_KEY, String(now));
   return code;
 }
 
 /** Forget the current code so the next connection mints a new one. The way to
  *  revoke a link that got out. */
 export function resetRelayCode(): void {
-  if (typeof window !== 'undefined') window.localStorage.removeItem(CODE_KEY);
+  if (typeof window === 'undefined') return;
+  window.localStorage.removeItem(CODE_KEY);
+  window.localStorage.removeItem(CODE_AT_KEY);
+}
+
+/** Methods a client sends to connect and look around, before it touches the design. */
+const HANDSHAKE = new Set(['initialize', 'ping', 'tools/list', 'resources/list', 'prompts/list']);
+
+/** Whether a request (or a batch) does nothing to the design or the tab: the client says hello and reads the tool list. */
+export function isHandshake(message: unknown): boolean {
+  const list = Array.isArray(message) ? message : [message];
+  return list.every((entry) => {
+    const method = (entry as { method?: unknown } | null)?.method;
+    return typeof method === 'string' && (HANDSHAKE.has(method) || method.startsWith('notifications/'));
+  });
+}
+
+/** The answer to a request the person in the tab did not allow. */
+export function refusedResponse(message: unknown): unknown {
+  const reply = (entry: unknown) => ({
+    jsonrpc: '2.0',
+    id: (entry as { id?: unknown } | null)?.id ?? null,
+    error: { code: -32001, message: 'The person using this tab did not allow an AI client to use it.' },
+  });
+  if (Array.isArray(message)) return message.filter((entry) => (entry as { id?: unknown })?.id !== undefined).map(reply);
+  return (message as { id?: unknown } | null)?.id === undefined ? null : reply(message);
 }
 
 /** The URL to paste into Claude Code, Cursor, VS Code or Claude Desktop. */
@@ -80,8 +119,16 @@ export function startRelayMcpBridge(options: {
   getApi: () => McpDesignApi | null;
   code: string;
   onState?: (state: RelayState) => void;
+  /**
+   * Asked once per connection, before the first call that does more than say
+   * hello. The code alone is not enough: someone who read it from a log must
+   * not get the design by holding it, so the person at the tab says yes. An
+   * answer of false refuses every call until the connection is switched off.
+   * Without this, nothing is let through.
+   */
+  authorize?: () => Promise<boolean>;
 }): () => void {
-  const { getApi, code, onState } = options;
+  const { getApi, code, onState, authorize } = options;
   if (!relayConfigured() || !code || typeof window === 'undefined') return () => {};
 
   let closed = false;
@@ -92,6 +139,12 @@ export function startRelayMcpBridge(options: {
   // Closing the connection also stops the calls still waiting in that line:
   // they get a null api, so none of them touches the design.
   const run = createSerialMcpRunner(getApi, { isOpen: () => !closed });
+  let allowed: Promise<boolean> | null = null;
+  const permitted = () => {
+    if (!authorize) return Promise.resolve(false);
+    allowed ??= authorize().catch(() => false);
+    return allowed;
+  };
   const source = new EventSource(`${MCP_RELAY_URL}/tab/${code}`);
 
   source.onopen = () => {
@@ -117,7 +170,10 @@ export function startRelayMcpBridge(options: {
     if (!callId) return;
 
     // Nothing on the relay is the desktop app's own agent.
-    const response = await run(message as any, { agent: false });
+    const response =
+      isHandshake(message) || (await permitted())
+        ? await run(message as any, { agent: false })
+        : refusedResponse(message);
     if (closed) return;
     try {
       await fetch(`${MCP_RELAY_URL}/tab/${code}/reply`, {

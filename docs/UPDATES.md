@@ -19,7 +19,7 @@ publish, then move the channel    ──►   channels/stable.json, beta.json
 
 Three things keep it safe:
 
-- **Every update is signed.** The release workflow signs each payload with a private key that exists only in the GitHub secrets. The public half is built into the app, and the updater plugin refuses any download that key did not sign. The server never sees the private key, so a broken-into server can withhold updates but cannot make an installed copy run anything we did not build.
+- **Every update is signed.** The release workflow signs each payload with a private key that exists only in the `release` environment's secrets. The public half is built into the app, and the updater plugin refuses any download that key did not sign. The server never sees the private key, so a broken-into server can withhold updates but cannot make an installed copy run anything we did not build.
 - **Nothing installs without the user.** The app downloads in the background, then waits. The restart is the user's to choose, and before it every editor window writes its unsaved edits; if one cannot, the restart is called off.
 - **A release reaches installs in steps.** Each install draws a number from 0 to 99 once and keeps it. A channel offers its release to the installs whose number is below its rollout percentage, so 10% means the same tenth of installs every time, and widening it adds installs without reshuffling. The number identifies nobody: every install shares one of a hundred values.
 
@@ -48,14 +48,21 @@ The app tells them apart in `updater.rs`: the bundler marks the binary inside ea
 ## One-time setup
 
 1. **Make the keys.** Run `npm run updates:keygen` on your own computer. It makes the signing key with a long random password, writes the key to `~/.tauri/open-screenshot-generator-updater.key`, and prints every value the next step needs, including a fresh admin token for the server. GitHub never shows a secret again once it is saved, so copy the printed values into a password manager, and back up the key file somewhere other than this computer. Losing the key or its password means no installed copy can ever be updated again.
-2. **Tell GitHub.** In the repository, under Settings, then Secrets and variables, then Actions:
+2. **Tell GitHub.** In the repository, under Settings, then Secrets and variables, then Actions, add the two variables:
 
    | Kind | Name | Value |
    | --- | --- | --- |
    | Variable | `UPDATES_URL` | `https://updates.openscrgen.app` |
    | Variable | `UPDATER_PUBKEY` | the content of the `.key.pub` file |
-   | Secret | `TAURI_SIGNING_PRIVATE_KEY` | the content of the `.key` file |
-   | Secret | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
+
+   Then create an environment called `release` (Settings, then Environments) with the two signing secrets. They go in the environment, **not** in the repository's own secrets, so only the release jobs that run in `release` can read them:
+
+   | Kind | Name | Value |
+   | --- | --- | --- |
+   | Environment secret | `TAURI_SIGNING_PRIVATE_KEY` | the content of the `.key` file |
+   | Environment secret | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password |
+
+   Give `release` required reviewers and limit its deployment branches to the default branch. [CI-SETUP-CHECKLIST.md](./CI-SETUP-CHECKLIST.md) lists every setting, in order.
 
    Then create an environment called `updates` (Settings, then Environments) with one secret, `UPDATES_ADMIN_TOKEN`, set to the token the script printed. Only the jobs that publish and steer releases run in that environment, so no other job can read it. Add required reviewers to it if every publish should wait for an approval.
 3. **Run the server.** Follow "Desktop updates" in [infra/vps/README.md](../infra/vps/README.md#desktop-updates), and "The update server is a different loop again" under its deploy steps: the `updates` A record, the Caddy block in the neighbour's repository, the same admin token in `/opt/openscreengen/.env`, and the `updates-data` folder owned by uid 1000. Then check it answers:
@@ -155,7 +162,7 @@ Put the version back (`git checkout -- package.json cli/package.json src-tauri`)
 
 ## When something goes wrong
 
-**A release run says in-app updates are not set up.** None of `UPDATES_URL`, `UPDATER_PUBKEY` and the `TAURI_SIGNING_PRIVATE_KEY` secret is set. See the setup above.
+**A release run says in-app updates are not set up.** None of `UPDATES_URL`, `UPDATER_PUBKEY` and the `TAURI_SIGNING_PRIVATE_KEY` secret is set. The key is read from the `release` environment, so a copy left only in the repository's own secrets does not count. See the setup above.
 
 **A release stops with "half set up".** Some of the values are set and some are not. The message names the missing ones.
 
@@ -173,10 +180,21 @@ A `204` means nothing newer is on offer for that platform and bucket: run `statu
 
 ## Security notes
 
-- **The signing key, its password and the admin token are GitHub secrets.** This repository's run logs are public, and GitHub masks secrets in them. Nothing in the workflows prints them: the build overlay holds only the public key and the server's address, and what is collected and published is installers and their signatures, which are public by design. Keep them secrets. With the key and its password anyone could sign an update every installed copy accepts, and installed copies trust only the key they were built with, so a leaked key can only be replaced by everyone reinstalling once.
+- **The signing key and its password are secrets of the `release` environment, and the admin token is a secret of the `updates` environment.** A repository-wide secret would reach every workflow and every branch: anyone who can push a branch could edit a workflow there and print it. In an environment limited to the default branch and guarded by required reviewers, a job that is not on that branch never receives the value. This repository's run logs are public, and GitHub masks secrets in them. Nothing in the workflows prints them: the build overlay holds only the public key and the server's address, and what is collected and published is installers and their signatures, which are public by design. Keep them secrets. With the key and its password anyone could sign an update every installed copy accepts, and installed copies trust only the key they were built with, so a leaked key can only be replaced by everyone reinstalling once.
 - The page cannot call the updater plugin: no capability grants its commands. Only `updater.rs` drives it, and only for the `main` window.
 - The update server holds no signing key. Its admin API needs a token of at least 32 characters, compared in constant time, and a published release can never be changed.
-- Releases built with a Tauri CLI older than 2.12 carry no version in their signature. A server that was broken into could therefore offer an older genuine release under a newer version number, and the app would install it. The plugin can refuse that (`requireSignedVersion`), but only for signatures that carry their version. The app builds with the 2.12 CLI now: `tauri build` puts the version into each signature it makes, and the workflow passes `--app-version` when it signs the patched AppImage again. Add `"requireSignedVersion": true` to the overlay in `scripts/updates/lib.mjs` once every release users can still update from carries its version, or the app refuses the updates that do not.
+- **Downgrades are refused (`requireSignedVersion`).** Tauri CLI 2.12 and later write `version:<x.y.z>` into the trusted comment of every signature, and the signing key covers it. The build overlay (`updaterOverlay` in `scripts/updates/lib.mjs`) sets `"requireSignedVersion": true`, so an app built from now on refuses an update whose signed version differs from the version the server announces. A server that was broken into can no longer offer an older genuine release under a newer number.
+
+  Why it is safe to turn on: on 2026-12-06 every payload the server offered, for stable and beta, on Windows (nsis, msi), macOS (both architectures) and Linux (AppImage), was release 1.0.11 and carried `version:1.0.11`. Releases are built with `@tauri-apps/cli ^2.12.4` (the 2.12 upgrade landed on 2026-11-15, before 1.0.11), and the workflow passes `--app-version` when it signs the patched AppImage again. Copies already installed (1.0.11 and earlier) do not have the flag and are not affected.
+
+  The conditions that keep it safe:
+
+  - `buildManifest` refuses to make a manifest when any payload's signature has no version or a different one, so a release made by this workflow cannot lock users out. The check runs before anything is uploaded.
+  - **Never `promote` a release built before the 2.12 CLI** (anything earlier than 1.0.11 whose signatures carry no `version:`). The new app refuses it with "signature does not carry a version", so the users on it would be stuck until a newer release is published. Check an old release with `tauri signer` output or by decoding its `.sig`: the base64 decodes to a minisign file whose `trusted comment:` line must end in `version:<x.y.z>`.
+  - The flag only takes effect in builds made after this change. The first release built with it is the first that enforces it.
+
+- **Proposal, not built: have the server check what it is told.** Today the admin API takes the manifest and the files as separate uploads. `infra/vps/update-server/` could, on `publish`, (1) re-hash each uploaded file against the manifest's `sha256` and `size`, (2) decode each signature and require `version:` to equal the manifest's `version`, and (3) require that the file name inside the signature's `file:` field matches the artifact's file name. That turns a manifest that was assembled wrongly or tampered with into a refused publish instead of an update that fails on every install. `scripts/updates/lib.mjs` already has `signedVersion` and `decodeMinisign` for step (2). The server is another session's area, so it is only written down here.
+- **Proposal, not built: put the admin API off the public host.** `updates.openscrgen.app/v1/admin/*` answers on the same public host as the downloads, protected only by the bearer token. Restrict `/v1/admin/*` in `infra/vps/Caddyfile` to the addresses that publish (GitHub Actions has no fixed range, so the realistic choice is a second listener on a private interface or a Tailscale/WireGuard address, with the workflow publishing through it from a self-hosted runner), or keep it public but add a rate limit and an `X-` header check at the edge. Until then the token (32+ characters, constant-time comparison, `updates` environment with required reviewers) is the whole defence.
 
 ## Files
 

@@ -49,6 +49,11 @@ services:
   openscreengen-mcp-relay:
     ports:
       - "127.0.0.1:8722:8722"
+    environment:
+      # A laptop has no account to check. This is the only place the
+      # signalling server is allowed to run without POCKETBASE_URL.
+      - COLLAB_ALLOW_ANONYMOUS=1
+      - POCKETBASE_URL=
 
   # Same bind address again. PUBLIC_URL is replaced as well, or the update
   # check would hand out download URLs on the production hostname. The admin
