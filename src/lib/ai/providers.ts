@@ -385,6 +385,20 @@ export function isLocalEndpoint(baseUrl: string | undefined): boolean {
   }
 }
 
+/** Why a key may not go to this endpoint, or null. A key over plain http leaves the machine readable by everyone on the path. */
+export function insecureKeyProblem(baseUrl: string | undefined, apiKey: string | undefined): string | null {
+  const key = (apiKey ?? '').trim();
+  if (!key || key === PLACEHOLDER_KEY) return null;
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!/^http:\/\//i.test(normalized)) return null;
+  try {
+    if (PRIVATE_HOST.test(new URL(normalized).hostname)) return null;
+  } catch {
+    return null;
+  }
+  return 'This address starts with http, so the key would be sent unencrypted. Use https instead.';
+}
+
 /** "api.minimax.io" out of a base URL, for labels and error messages. */
 export function endpointHost(baseUrl: string | undefined): string {
   const normalized = normalizeBaseUrl(baseUrl);
@@ -416,6 +430,8 @@ export async function listCompatibleModels(args: {
 }): Promise<CompatibleModel[]> {
   const base = normalizeBaseUrl(args.baseUrl);
   if (!base) throw new Error('Enter the endpoint URL first.');
+  const insecure = insecureKeyProblem(base, args.apiKey);
+  if (insecure) throw new Error(insecure);
 
   // The timeout stays armed until the body has been read, not just until the
   // headers land: a proxy that answers 200 and then stalls the stream would
@@ -498,6 +514,8 @@ const PLACEHOLDER_KEY = 'no-key-required';
 
 export function createModel(args: CreateModelArgs): LanguageModel {
   const custom = normalizeBaseUrl(args.baseUrl);
+  const insecure = custom ? insecureKeyProblem(custom, args.apiKey) : null;
+  if (insecure) throw new Error(insecure);
   // A custom endpoint is called through the desktop HTTP bridge, which is not
   // subject to CORS. The named providers keep the browser's own fetch: their
   // hosts are the ones in capabilities/default.json, and they answer preflight.
@@ -694,6 +712,7 @@ export function isProviderConfigured(settings: AiSettings, id: AiProviderId): bo
   const base = resolvedBaseUrl(settings, id);
   const model = (settings.models[id] || '').trim();
   if (!base || !model) return false;
+  if (insecureKeyProblem(base, key)) return false;
   return key.length > 0 || isLocalEndpoint(base);
 }
 

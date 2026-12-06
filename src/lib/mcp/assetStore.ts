@@ -17,6 +17,7 @@
 
 import { db } from '@/database';
 import { ASSET_REF_PREFIX, isAssetRef, assetIdFromRef, type MediaAsset } from '@/lib/mediaStore';
+import { MAX_IMAGE_BYTES, blobFromBase64, fetchBlobLimited } from '@/lib/mcp/safeFetch';
 
 export { ASSET_REF_PREFIX, isAssetRef } from '@/lib/mediaStore';
 const ASSET_ID_PREFIX = 'asset_';
@@ -117,14 +118,10 @@ export async function saveImageAsset(
 
   let blob: Blob;
   if (trimmed.startsWith('data:') || /^https?:\/\//i.test(trimmed)) {
-    const response = await fetch(trimmed);
-    if (!response.ok) throw new Error(`Could not fetch that image (HTTP ${response.status}).`);
-    blob = await response.blob();
+    blob = await fetchBlobLimited(trimmed, { limit: MAX_IMAGE_BYTES, what: 'image', kind: 'image' });
   } else {
     // Bare base64: rebuild the data URL so the browser does the decoding.
-    const mime = options.mimeType || 'image/png';
-    const response = await fetch(`data:${mime};base64,${trimmed.replace(/\s+/g, '')}`);
-    blob = await response.blob();
+    blob = await blobFromBase64(trimmed, options.mimeType || 'image/png', { limit: MAX_IMAGE_BYTES, what: 'image' });
   }
 
   return saveImageBlobAsset(blob, options);
