@@ -34,6 +34,15 @@ export class TauriHarness {
     return this.read<TauriCall>('calls');
   }
 
+  /**
+   * What the mocked OS keychain holds, by secret name (secretStore.ts). Empty
+   * where there is no desktop runtime. A web page keeps these in localStorage.
+   */
+  async keychain(): Promise<Record<string, string>> {
+    if (!this.enabled) return {};
+    return this.page.evaluate(() => (window as unknown as { __E2E_TAURI__?: { keychain: Record<string, string> } }).__E2E_TAURI__?.keychain ?? {});
+  }
+
   /** Every call to one command. */
   async callsTo(cmd: string): Promise<TauriCall[]> {
     return (await this.calls()).filter((c) => c.cmd === cmd);
