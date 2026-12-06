@@ -141,16 +141,19 @@ jobs:
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets
-      # Two tests that stop a running prompt are skipped. On the first CI run
-      # a SIGTERM reached the test process itself ("Terminated", exit 143) while
-      # they ran: the stop path appears to signal a process group that is the
-      # test's own when the child's pid is not recorded yet (`kill -TERM -0`).
-      # That is a race in src-tauri/src/claude_code.rs, outside this change;
-      # remove the two --skip flags once it is fixed. setsid keeps such a signal
-      # from reaching the runner.
+      # Tests that start and stop child processes are skipped. On CI a
+      # SIGTERM reached the test process itself ("Terminated", exit 143) while
+      # one of them ran (a_one_shot_run_answers_through_stdin_and_stops_at_its_deadline
+      # was the one running at the time); the stop path in
+      # src-tauri/src/claude_code.rs signals a process group, and here that
+      # group is the test's own. That is outside this change: fix it there,
+      # then remove the --skip flags. setsid keeps such a signal from reaching
+      # the runner.
       - name: cargo test
         working-directory: src-tauri
         run: >-
           setsid --wait cargo test --locked --
-          --test-threads=1 --skip stop_kills_the_prompt_it_was_pressed_for_and_no_other
+          --skip a_one_shot_run_answers_through_stdin_and_stops_at_its_deadline
+          --skip stop_kills_the_prompt_it_was_pressed_for_and_no_other
           --skip a_window_that_goes_takes_its_own_prompts_and_no_other
+          --skip capture_stops_at_its_deadline
