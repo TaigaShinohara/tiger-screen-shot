@@ -39,6 +39,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # One unit test unpacks a browser download with the CLI's own
+      # dependency (@puppeteer/browsers), which lives in cli/, a separate package.
+      - run: npm ci --prefix cli
       - run: npm run test:unit
       # `next build` writes out/, the same bundle a desktop release embeds.
       # The build script also regenerates the AI catalog first.
@@ -79,7 +82,7 @@ jobs:
       # Only smoke.spec.ts, and only the Chromium project: the full suite
       # (web + desktop, 40+ specs) stays in e2e.yml, started by hand.
       - name: Run the smoke spec
-        run: npx playwright test --project web smoke.spec.ts
+        run: npx playwright test smoke.spec.ts --project web
         env:
           CI: 'true'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -138,6 +141,11 @@ jobs:
       - name: cargo clippy
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets
+      # Under setsid, in a session of its own. Some of these tests start
+      # `sleep` processes and kill their process groups; on the first CI run a
+      # signal from one of them cancelled the whole runner job, which is the
+      # one failure that can hide every other result. Contained here, a bad
+      # kill fails the test instead of the job.
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --locked
+        run: setsid --wait cargo test --locked
