@@ -27,7 +27,7 @@ import { FOLDER_CAP_NOTICE, FOLDERS_CHANGED_NOTE, FOLDERS_REMOVED_NOTE } from '@
 import { buildFirstRunBrief } from '@/lib/claudeCode/prompt';
 import { toAgentPanelView } from '@/lib/claudeCode/view';
 import type { AgentFolder } from '@/lib/claudeCode/types';
-import { WEB_LINKS_OFF, handleMcpMessage, type McpDesignApi } from '@/lib/mcp/desktopMcpServer';
+import { WEB_LINKS_NEVER, WEB_LINKS_OFF, handleMcpMessage, type McpDesignApi } from '@/lib/mcp/desktopMcpServer';
 
 const snap = () => claudeAgent.getSnapshot();
 const view = () => toAgentPanelView(snap(), null);
@@ -53,7 +53,7 @@ async function agentSendsWebLink(): Promise<boolean> {
     storeApi,
     { agent: true }
   )) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
-  return response.result?.isError === true && response.result.content?.[0]?.text === WEB_LINKS_OFF;
+  return response.result?.isError === true && response.result.content?.[0]?.text === (WEB_LINKS_OFF as string) || response.result.content?.[0]?.text === WEB_LINKS_NEVER;
 }
 
 test('a folder added mid-chat restarts the process with it, and a removal ends access at once', async () => {
@@ -256,7 +256,7 @@ test('a chat whose agent read a folder keeps web links off and links as text aft
   assert.equal(rows.get(chatId)?.readFolders, true);
   assert.equal(claudeAgent.agentMayHoldFolderData(), false, 'a new chat starts clean');
   assert.equal(view().linksAsText, false);
-  assert.equal(await agentSendsWebLink(), false);
+  assert.equal(await agentSendsWebLink(), true, 'the agent loads no web picture in any chat');
   assert.equal(await claudeAgent.openChat(chatId), true);
   assert.equal(claudeAgent.agentMayHoldFolderData(), true);
   assert.equal(view().linksAsText, true);

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '../fixtures/test';
 import type { TauriHarness } from '../fixtures/tauri';
 import { FakeAppStore, shotUrl, storeRow, type StoreRow } from '../helpers/appStore';
 import { TEST_KEY, openGrowth, putGrowthRows, section } from '../helpers/growth';
+import { answerAgentApprovals } from '../helpers/agentApproval';
 
 // Growth's Keywords: where the user's App Store app shows up when people search
 // the App Store, read from Apple's public search, which needs no key, so the
@@ -431,8 +432,14 @@ test.describe('growth keywords', () => {
       const applyPreview = await mcpCall(tauri, 'apply_store_listing_drafts', { appId: String(YOUR_ID) }, true);
       expect(applyPreview.isError, applyPreview.text).toBe(false);
       expect(JSON.parse(applyPreview.text)).toMatchObject({ dryRun: true, sendsToStore: true, remoteChecked: false });
+      // The model writes confirmed and a plan itself. The dialog still opens with the
+      // exact change, and a Deny sends nothing.
+      const approvals = answerAgentApprovals(page, 'deny');
       const wrong = await mcpCall(tauri, 'apply_store_listing_drafts', { appId: String(YOUR_ID), dryRun: false, confirmed: true, expectedPlan: 'wrong' }, true);
+      approvals.stop();
       expect(wrong.isError).toBe(true);
+      expect(approvals.shown).toHaveLength(1);
+      expect(approvals.shown[0]).toContain('A fresh subtitle');
     });
 
     test('the built-in agent previews and changes tracked keywords', async ({ app, page, isDesktop, tauri }) => {

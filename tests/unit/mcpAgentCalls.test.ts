@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { summarizeOperation } from '@/lib/ai/operationLog';
 import { summarizeSyncStatus } from '@/lib/agentSyncStatus';
 import {
+  WEB_LINKS_NEVER,
   WEB_LINKS_OFF,
   createSerialMcpRunner,
   handleMcpMessage,
@@ -61,7 +62,7 @@ test('an installation refuses design writes while project reads remain available
 });
 const textOf = (response: unknown) => (response as CallResult).result?.content?.[0]?.text ?? '';
 const refused = (response: unknown) =>
-  (response as CallResult).result?.isError === true && textOf(response) === WEB_LINKS_OFF;
+  (response as CallResult).result?.isError === true && (textOf(response) === WEB_LINKS_OFF || textOf(response) === WEB_LINKS_NEVER);
 
 test('saved project versions are read-only and lookup failures are reported', async () => {
   const rows = [{ id: 'v1', createdAt: '2026-11-24T00:00:00.000Z', label: 'Before edit', kind: 'safety', projectName: 'Example', boards: 2 }];
@@ -277,7 +278,7 @@ test('the agent reading a folder cannot send a web link, and a mention still goe
   assert.ok(calls.includes('updateElement'));
 });
 
-test('the check is for the agent while it may hold folder data, not for anyone else', async () => {
+test('the check is for the agent, with or without a folder, and not for anyone else', async () => {
   // Another MCP client (the Settings switch), the web relay and the CLI.
   const other = fakeApi({ reads: true });
   const fromElsewhere = await handleMcpMessage(call('set_background', INJECTED_GRADIENT), other.api, { agent: false });
@@ -288,14 +289,16 @@ test('the check is for the agent while it may hold folder data, not for anyone e
   const vouched = await handleMcpMessage(call('set_background', INJECTED_GRADIENT), fakeApi().api, { agent: false, folders: true });
   assert.equal(refused(vouched), false);
 
-  // The agent in a chat that never had a folder.
+  // The agent in a chat that never had a folder is held to it too: Growth
+  // numbers and reviews are in reach without one, and a picture address is a send.
   const noFolder = fakeApi();
   const withoutFolder = await handleMcpMessage(call('set_background', INJECTED_GRADIENT), noFolder.api, { agent: true });
-  assert.equal(refused(withoutFolder), false);
+  assert.equal(refused(withoutFolder), true);
   assert.equal(
     refused(await handleMcpMessage(call('set_background', INJECTED_GRADIENT), noFolder.api, { agent: true, folders: false })),
-    false
+    true
   );
+  assert.equal(noFolder.calls.includes('setBackground'), false);
 });
 
 test('a chat that read a folder, or Rust saying a process can read one, keeps the check on', async () => {

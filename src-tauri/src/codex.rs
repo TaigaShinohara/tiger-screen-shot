@@ -166,6 +166,71 @@ request_permissions_tool = false
 standalone_web_search = false
 "#;
 
+/// The features this app has looked at and accepts turned on in the agent's
+/// Codex, as `codex features list` reports them once CONFIG_TOML is applied.
+/// Everything else on that list is off by CONFIG_TOML, and one that is on and
+/// not named here is a feature a newer Codex added (or turned on by default)
+/// after this was last checked, which may come with a tool the design tools
+/// were never meant to share a turn with. The agent does not start then.
+/// A feature the list marks `removed` does nothing, so it never counts.
+const ACCEPTED_ENABLED_FEATURES: &[&str] = &[
+    "auth_elicitation",
+    "code_mode_host",
+    "enable_request_compression",
+    "fast_mode",
+    "mentions_v2",
+    "personality",
+    "remote_compaction_v2",
+    "tool_call_mcp_elicitation",
+];
+
+/// The features `codex features list` shows on that this app has not accepted.
+/// Each line reads `<name> <stage...> <true|false>`. A line that does not read
+/// that way is no evidence of anything, so an answer with none that do is
+/// returned as a problem too.
+fn unaccepted_features(listing: &str) -> Vec<String> {
+    let mut seen = 0;
+    let mut unknown = Vec::new();
+    for line in listing.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [name, middle @ .., state] = words.as_slice() else { continue };
+        if middle.is_empty() || !matches!(*state, "true" | "false") {
+            continue;
+        }
+        seen += 1;
+        if *state == "true" && !middle.contains(&"removed") && !ACCEPTED_ENABLED_FEATURES.contains(name) {
+            unknown.push((*name).to_string());
+        }
+    }
+    if seen == 0 {
+        unknown.push("(no feature list)".into());
+    }
+    unknown
+}
+
+/// Asks the installed Codex which features it would run the agent with, under
+/// the agent's own home, and refuses an answer with a feature this app has
+/// not accepted. CONFIG_TOML switches off the features it knows by name, which
+/// cannot cover one that did not exist when it was written, so this is the
+/// check that fails closed on a Codex update.
+fn check_features(binary: &Path, home: &Path, path: &str) -> Result<(), String> {
+    let home = home.to_string_lossy();
+    let env = [("CODEX_HOME", home.as_ref()), ("PATH", path)];
+    let listed = match run_capture_with(binary, &["features", "list"], &env, Duration::from_secs(20), scrub_env) {
+        Ok(out) if out.success => out.stdout,
+        Ok(out) | Err(out) => {
+            eprintln!("codex: features list failed: {}", first_line(&out.stderr));
+            return Err("This version of Codex cannot list its features, so the app cannot check what the agent could use. Update Codex".into());
+        }
+    };
+    let unknown = unaccepted_features(&listed);
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    eprintln!("codex: features not accepted by this app: {}", unknown.join(", "));
+    Err("This version of Codex has features this app has not checked yet, so it is not started. Update the app, or use the Codex version it was tested with".into())
+}
+
 /// More than this many live processes means something is leaking them.
 const MAX_SESSIONS: usize = 4;
 
@@ -1086,6 +1151,10 @@ fn detect<R: Runtime>(app: &AppHandle<R>) -> CodexDetection {
             return detection;
         }
     }
+    if let Err(error) = check_features(&binary, &workspace.home, &path) {
+        detection.error = Some(error);
+        return detection;
+    }
     if let Err(error) = probe(&binary, &workspace, &path, &mut detection) {
         detection.error = Some(error);
     }
@@ -1506,6 +1575,7 @@ fn spawn_session<R: Runtime>(
             return Err("The app could not use your Codex login".into());
         }
     }
+    check_features(&binary, &workspace.home, &state.path())?;
     let (mcp, token) = crate::mcp_server::ensure_running(app)?;
     let mcp_url = mcp.url.clone().ok_or_else(|| "the design tools server did not start".to_string())?;
     if !plain_url(&mcp_url) {
@@ -2071,6 +2141,17 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_feature_nobody_accepted_stops_the_agent() {
+        let listing = "apps                                 stable             false\nfast_mode                            stable             true\nbrand_new_tool                       stable             true\nold_thing                            removed            true\nlab_thing                            under development  true\n";
+        assert_eq!(unaccepted_features(listing), vec!["brand_new_tool".to_string(), "lab_thing".to_string()]);
+        let accepted = "code_mode_host stable true\nmemories experimental false\n";
+        assert!(unaccepted_features(accepted).is_empty());
+        // Nothing that reads as a feature line is no evidence, so it stops too.
+        assert_eq!(unaccepted_features("error: unrecognized subcommand"), vec!["(no feature list)".to_string()]);
+        assert_eq!(unaccepted_features(""), vec!["(no feature list)".to_string()]);
     }
 
     #[test]

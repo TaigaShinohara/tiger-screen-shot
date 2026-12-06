@@ -18,6 +18,8 @@
 
 import { withBasePath } from '@/lib/basePath';
 import { DESTRUCTIVE_DESIGN_TOOLS } from './toolSafety';
+import { TOOL_CLASSES, approvalRequired } from './toolClasses';
+import { describeApproval, stripConsent, type ApprovalRequest } from './approval';
 import { isTauri } from '@/lib/desktop';
 import {
   launchApp as launchCaptureApp,
@@ -648,6 +650,13 @@ export interface McpDesignApi {
    * leave in a URL.
    */
   agentMayHoldFolderData(): boolean;
+  /**
+   * Opens the app's own approval dialog for the agent's call and resolves true
+   * only when the user clicks Allow. Anything else (Deny, closing it, the
+   * timeout, a second request arriving) is false. The model never sees the
+   * dialog's state and nothing it sends can answer it.
+   */
+  requestApproval(request: ApprovalRequest): Promise<boolean>;
 
   // -- The line ------------------------------------------------------------------
 
@@ -2787,7 +2796,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'restore_project_version',
-    description: "Preview or restore a saved version of the open project. The current state is saved as a safety version first. Live editing can send the restored state to peers. Defaults to dryRun; applying requires confirmed=true and expectedPlan. Only the app's own agents may use it.",
+    description: "Preview or restore a saved version of the open project. The current state is saved as a safety version first. Live editing can send the restored state to peers. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' }, versionId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['projectId', 'versionId'] },
     run: async (args, api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can restore project versions."), isError: true };
@@ -2834,7 +2843,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'publish_website_draft',
-    description: "Preview or publish the open project's website to a GitHub Pages repository. Defaults to dryRun with no network requests. Ask the user before publishing. Applying requires confirmation and expectedPlan from the preview. After a timeout publishing may still be running; check GitHub before retrying. Only the app's own agents may use it.",
+    description: "Preview or publish the open project's website to a GitHub Pages repository. Defaults to dryRun with no network requests. Ask the user before publishing. After a timeout publishing may still be running; check GitHub before retrying. Only the app's own agents may use it. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, owner: { type: 'string' }, repo: { type: 'string' }, allowUntranslated: { type: 'boolean' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' },
     }, required: ['projectId', 'owner', 'repo'] },
@@ -2846,7 +2855,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'translate_website_draft',
-    description: "Preview or translate the open project's website using the configured translation engines. Translation may send site text to a provider and may incur charges. Ask the user before translating. Defaults to dryRun; applying requires confirmation and expectedPlan. A timed-out run may still be running. Only the app's own agents may use it.",
+    description: "Preview or translate the open project's website using the configured translation engines. Translation may send site text to a provider and may incur charges. Ask the user before translating. A timed-out run may still be running. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' }, locales: { type: 'array', items: { type: 'string' } }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['projectId'] },
     run: async (args, api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can translate website drafts."), isError: true };
@@ -2878,7 +2887,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'request_project_account_sync',
-    description: "Preview or request the open project's existing account sync. A confirmed request may send project data to the connected provider and runs asynchronously. Ask the user before sending. Check get_project_sync_status for the outcome. Only the app's own agents may use it.",
+    description: "Preview or request the open project's existing account sync. A confirmed request may send project data to the connected provider and runs asynchronously. Ask the user before sending. Check get_project_sync_status for the outcome. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' },
     }, required: ['projectId'] },
@@ -2915,7 +2924,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'create_project_cloud_copy',
-    description: "Preview or create the open project's first private cloud copy. Ask the user before sending project data or enabling later automatic saves. Defaults to dryRun; applying requires confirmation and expectedPlan. It needs a create-only server endpoint and never falls back to an overwrite. After an uncertain result check the cloud before retrying. Only the app's own agents may use it.",
+    description: "Preview or create the open project's first private cloud copy. Ask the user before sending project data or enabling later automatic saves. It needs a create-only server endpoint and never falls back to an overwrite. After an uncertain result check the cloud before retrying. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['projectId'] },
     run: async (args, api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can create a cloud copy."), isError: true };
@@ -2925,7 +2934,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'set_cloud_project_sharing',
-    description: "Preview or change link sharing for the open project's already saved cloud copy. Enabling exposes that copy to anyone with the link; disabling revokes existing links. Ask the user before changing sharing. Defaults to dryRun and requires confirmation and expectedPlan. Requires a server that supports conditional sharing. Does not return the link. Only the app's own agents may use it.",
+    description: "Preview or change link sharing for the open project's already saved cloud copy. Enabling exposes that copy to anyone with the link; disabling revokes existing links. Ask the user before changing sharing. Requires a server that supports conditional sharing. Does not return the link. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: {
       projectId: { type: 'string' }, enabled: { type: 'boolean' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' },
     }, required: ['projectId', 'enabled'] },
@@ -2937,7 +2946,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'start_project_collaboration',
-    description: "Preview or join a live editing room for an already shared cloud copy, creating its first local room key if necessary. The user must authorize joining because peers can change the local project. Defaults to dryRun; applying requires confirmation and expectedPlan. Does not return an invite link. Only the app's own agents may use it.",
+    description: "Preview or join a live editing room for an already shared cloud copy, creating its first local room key if necessary. The user must authorize joining because peers can change the local project. Does not return an invite link. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['projectId'] },
     run: async (args, api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can start live editing."), isError: true };
@@ -2947,7 +2956,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'stop_project_collaboration',
-    description: "Preview or leave the open project's live editing room. This does not revoke its invite link. Defaults to dryRun; leaving requires confirmation and expectedPlan. Only the app's own agents may use it.",
+    description: "Preview or leave the open project's live editing room. This does not revoke its invite link. Only the app's own agents may use it. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { projectId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['projectId'] },
     run: async (args, api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can leave live editing."), isError: true };
@@ -3316,7 +3325,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'apply_store_listing_drafts',
-    description: "Preview or send saved listing drafts to App Store Connect or Google Play. Defaults to dryRun, which does not contact the store. Ask the user before sending. Applying requires confirmed=true and expectedPlan from the preview. The store can accept only part of a request; after a timeout the operation may still be running, so check the store before retrying. Only the app's own agents may write.",
+    description: "Preview or send saved listing drafts to App Store Connect or Google Play. Defaults to dryRun, which does not contact the store. Ask the user before sending. The store can accept only part of a request; after a timeout the operation may still be running, so check the store before retrying. Only the app's own agents may write. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: {
       appId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' },
     }, required: ['appId'] },
@@ -3408,7 +3417,7 @@ const TOOLS: ToolDef[] = [
   },
   {
     name: 'send_prepared_store_review_reply',
-    description: "Preview or send a prepared public review reply. Ask the user before sending. Defaults to dryRun; sending requires confirmed=true and expectedPlan. The store can change after its check and a timeout may mean the reply was sent. Only the app's own agents may use this.",
+    description: "Preview or send a prepared public review reply. Ask the user before sending. The store can change after its check and a timeout may mean the reply was sent. Only the app's own agents may use this. Defaults to dryRun. Applying opens a dialog in the app that shows the user exactly what will happen, and only their click allows it: confirmed and expectedPlan are not read as consent, and a refusal means nothing was done.",
     inputSchema: { type: 'object', properties: { appId: { type: 'string' }, reviewId: { type: 'string' }, dryRun: { type: 'boolean' }, confirmed: { type: 'boolean' }, expectedPlan: { type: 'string' } }, required: ['appId', 'reviewId'] },
     run: async (args, _api, ctx) => {
       if (!ctx.agent) return { ...textResult("Only the app's own agents can send prepared replies."), isError: true };
@@ -3478,8 +3487,19 @@ const CSS_ESCAPE = /\\(?:([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([^\r\n\f]))/gi;
 /** An argument tree bigger than this is refused rather than half read. */
 const MAX_SCANNED_VALUES = 100_000;
 
+/**
+ * Tools whose arguments carry web addresses as the user's own text, not as
+ * something the editor loads: a website's support link and store links. They
+ * keep the folder-only check; every other tool refuses a web source always.
+ */
+const LINK_DATA_TOOLS = new Set(['update_website_draft', 'create_website_draft']);
+
 export const WEB_LINKS_OFF =
   'Web links are off in this chat because the agent has read a code folder. Use import_project_image or a picture the user attached';
+
+/** The same refusal for an agent that has read no folder. */
+export const WEB_LINKS_NEVER =
+  'The agent cannot load web links. Use an asset: reference, a data: picture, import_project_image or a picture the user attached';
 
 /**
  * Whether the editor loads `value` as a source without leaving the machine:
@@ -3530,8 +3550,10 @@ export function hasWebLink(args: unknown): boolean {
 }
 
 /**
- * Whether the agent's calls go through hasWebLink, by the page's account: the
- * store knows the process and the chat. A broken answer counts as yes.
+ * Whether the agent may hold something read from a code folder, by the page's
+ * account (the store knows the process and the chat). A broken answer counts
+ * as yes. restore_project_version stays off while it holds: a saved version
+ * can carry web links the agent's own arguments never did.
  */
 function webLinksOff(api: McpDesignApi): boolean {
   try {
@@ -3547,7 +3569,7 @@ function toolListPayload() {
     const schema = t.inputSchema as { properties?: Record<string, unknown> };
     return {
       name: t.name,
-      description: `${t.description} Destructive: review the target and pass confirmed=true.`,
+      description: `${t.description} Destructive: when the app's own agent calls it, the app asks the user to allow it in a dialog; other clients review the target and pass confirmed=true.`,
       inputSchema: { ...schema, properties: { ...schema.properties, confirmed: { type: 'boolean', description: 'Confirm the destructive operation.' } } },
     };
   });
@@ -3586,6 +3608,55 @@ function rpcResult(id: unknown, result: unknown) {
 }
 function rpcError(id: unknown, code: number, message: string) {
   return { jsonrpc: '2.0', id: id ?? null, error: { code, message } };
+}
+
+/**
+ * How long the dialog waits for a click before it counts as a no. Short of the
+ * transport's 180s budget, so the answer still arrives after a late Allow.
+ */
+export const APPROVAL_TIMEOUT_MS = 90_000;
+
+function refusal(text: string): ToolResult {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+/**
+ * Runs a call the app's agent may not make on its own word: it sends
+ * something out, makes something public, or removes the user's work.
+ *
+ * The host builds the question and carries the answer. It runs the tool's own
+ * preview, shows that preview in an app dialog, and applies with the values
+ * from that same preview only after the user clicks Allow. `confirmed` and
+ * every `expected*` argument the model sent are dropped first, because the
+ * model fills those in itself and a review, a listing or a web page it read
+ * can tell it what to write there. A call that asks only for a preview gets
+ * the preview and no dialog.
+ */
+async function runWithApproval(tool: ToolDef, args: Record<string, unknown>, api: McpDesignApi, ctx: McpCallContext): Promise<ToolResult> {
+  const properties = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+  const hasPreview = 'dryRun' in properties;
+  const bare = stripConsent(args);
+  let preview: Record<string, unknown> | undefined;
+  if (hasPreview) {
+    const previewed = await tool.run({ ...bare, dryRun: true }, api, ctx);
+    if (previewed.isError === true || args.dryRun !== false) return previewed;
+    preview = previewed.structuredContent;
+    if (!preview) return refusal('The preview came back empty, so nothing was asked of the user. Nothing was done.');
+  }
+  if (typeof api.requestApproval !== 'function') return refusal('This build cannot ask the user, so nothing was done.');
+  let allowed = false;
+  try {
+    allowed = (await api.requestApproval({ tool: tool.name, kind: TOOL_CLASSES[tool.name] === 'destructive' ? 'destructive' : 'external', details: describeApproval(tool.name, preview ?? bare) })) === true;
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) return refusal('The user did not allow this, so nothing was done. Do not ask again unless they ask for it.');
+  const applied: Record<string, unknown> = { ...bare, confirmed: true };
+  if (hasPreview) {
+    applied.dryRun = false;
+    for (const [key, value] of Object.entries(preview ?? {})) if (key.startsWith('expected')) applied[key] = value;
+  }
+  return tool.run(applied, api, ctx);
 }
 
 export async function handleMcpMessage(
@@ -3627,10 +3698,18 @@ export async function handleMcpMessage(
       if (!READ_ONLY_TOOLS.has(name!) && typeof blocked === 'string' && blocked) {
         return rpcResult(id, { content: [{ type: 'text', text: blocked }], isError: true });
       }
-      // The one place every call passes, so no tool can be missed. Rust's word
-      // on the process, or the page's on the chat, is enough to turn it on.
-      if (ctx.agent && (ctx.folders === true || webLinksOff(api)) && hasWebLink(args)) {
-        return rpcResult(id, { content: [{ type: 'text', text: WEB_LINKS_OFF }], isError: true });
+      // The one place every call passes, so no tool can be missed. The agent's
+      // sources stay on this machine whether or not it has read a code folder:
+      // a picture URL carrying the Growth numbers is a send to anyone.
+      if (ctx.agent && (!LINK_DATA_TOOLS.has(name!) || ctx.folders === true || webLinksOff(api)) && hasWebLink(args)) {
+        return rpcResult(id, { content: [{ type: 'text', text: ctx.folders === true || webLinksOff(api) ? WEB_LINKS_OFF : WEB_LINKS_NEVER }], isError: true });
+      }
+      if (ctx.agent && approvalRequired(name!)) {
+        try {
+          return rpcResult(id, await runWithApproval(tool, args, api, ctx));
+        } catch (e) {
+          return rpcResult(id, { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true });
+        }
       }
       if (DESTRUCTIVE_DESIGN_TOOLS.has(name!) && args.confirmed !== true) {
         return rpcResult(id, { content: [{ type: 'text', text: 'Review the destructive operation and pass confirmed=true.' }], isError: true });
@@ -3808,7 +3887,7 @@ function toolNameOf(message: JsonRpcMessage): string | undefined {
 /** How long a request may take, counted from when it arrived. */
 function budgetFor(message: JsonRpcMessage): number {
   const name = toolNameOf(message);
-  return name && SLOW_TOOLS.has(name) ? SLOW_HANDLER_TIMEOUT_MS : HANDLER_TIMEOUT_MS;
+  return name && (SLOW_TOOLS.has(name) || approvalRequired(name)) ? SLOW_HANDLER_TIMEOUT_MS : HANDLER_TIMEOUT_MS;
 }
 
 function withWatchdog(work: Promise<unknown>, message: JsonRpcMessage, receivedAt: number): Promise<unknown> {

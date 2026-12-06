@@ -89,6 +89,16 @@ const SLOW_TOOLS: &[&str] = &[
     "start_project_collaboration",
     "translate_website_draft",
     "send_prepared_store_review_reply",
+    // Each of these waits for the user's click in an app dialog before it runs
+    // (see TOOL_CLASSES in toolClasses.ts), so none can keep the short budget.
+    "request_project_account_sync",
+    "stop_project_collaboration",
+    "restore_project_version",
+    "delete_artboard",
+    "delete_element",
+    "delete_asset",
+    "remove_locales",
+    "reset_locale_overrides",
 ];
 
 /// Max request body we will buffer (generous for base64 image arguments).
@@ -827,6 +837,9 @@ mod tests {
         assert_eq!(timeout_for(&call("start_project_collaboration")), SLOW_RESPONSE_TIMEOUT);
         assert_eq!(timeout_for(&call("translate_website_draft")), SLOW_RESPONSE_TIMEOUT);
         assert_eq!(timeout_for(&call("send_prepared_store_review_reply")), SLOW_RESPONSE_TIMEOUT);
+        for name in ["request_project_account_sync", "stop_project_collaboration", "restore_project_version", "delete_artboard", "delete_element", "delete_asset", "remove_locales", "reset_locale_overrides"] {
+            assert_eq!(timeout_for(&call(name)), SLOW_RESPONSE_TIMEOUT, "{name} waits for a click");
+        }
         assert_eq!(timeout_for(&call("list_artboards")), RESPONSE_TIMEOUT);
         assert_eq!(timeout_for(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })), RESPONSE_TIMEOUT);
     }

@@ -30,6 +30,7 @@ import { PreviewTimelineBar } from './PreviewTimelineBar';
 import { CanvasContextMenu } from './CanvasContextMenu';
 import { PreviewDialog, type PreviewLocaleOption, type PreviewMode } from './PreviewDialog';
 import { TranslateDialog, getLanguageName } from './TranslateDialog';
+import { AgentApprovalDialog, useAgentApproval } from './AgentApprovalDialog';
 import { LanguageManagerDialog } from './LanguageManagerDialog';
 import { LocaleViewNotice } from './LocaleViewNotice';
 import { TranslationTableDialog } from './TranslationTableDialog';
@@ -2048,6 +2049,7 @@ export function OpenScreenshotGeneratorLayout() {
   // shows it lives long enough to own it (src/lib/claudeCode/store.ts). The
   // layout reads it to feed the Agent tab, and to show that tab at all: only
   // in the desktop app, and only once the user has picked Claude Code.
+  const agentApproval = useAgentApproval();
   const claudeAgentState = useClaudeAgent();
   // Not in a window a tab was moved into: the agent's events are signed for
   // the main window only (rule 37), so its chat could never hear back there.
@@ -10517,6 +10519,8 @@ const generateRandomProjectName = (): string => {
           </DialogContent>
         </Dialog>
 
+        <AgentApprovalDialog pending={agentApproval.pending} settle={agentApproval.settle} />
+
         {/* Alert Dialog for Project Deletion Confirmation */}
         <AlertDialog open={!!projectToDelete} onOpenChange={(open) => !open && setProjectToDelete(null)}>
           <AlertDialogContent>
@@ -12209,6 +12213,8 @@ const generateRandomProjectName = (): string => {
     importProjectImage: (path, name) => importProjectImage(path, name),
     agentReadsFolders: () => claudeAgent.agentReadsFolders(),
     agentMayHoldFolderData: () => claudeAgent.agentMayHoldFolderData(),
+    // The user's click in a dialog the app draws is the only yes an agent call that sends or removes can get.
+    requestApproval: agentApproval.ask,
 
     // Every tool above closes over this render's artboards. The serial runner
     // holds a call until this says they are the open project's document.

@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { test, expect } from '../fixtures/test';
 import type { TauriHttpRule } from '../fixtures/tauri-runtime';
 import type { TauriHarness } from '../fixtures/tauri';
+import { answerAgentApprovals } from '../helpers/agentApproval';
 
 // The Website view (src/lib/website): a home page, a support page and a
 // privacy policy made from the open project, in its languages, published to
@@ -491,9 +492,15 @@ test.describe('website', () => {
       const plan = JSON.parse(preview.text);
       expect(plan).toMatchObject({ dryRun: true, siteUrl: 'https://octo.github.io/pebble/', remoteChecked: false, problems: [] });
       expect((await requests(page)).length).toBe(before);
+      const denied = answerAgentApprovals(page, 'deny');
       const wrong = await agentTool(tauri, 'publish_website_draft', { ...args, dryRun: false, confirmed: true, expectedPlan: 'wrong' }, true);
+      denied.stop();
       expect(wrong.isError).toBe(true);
+      expect(denied.shown).toHaveLength(1);
+      expect((await requests(page)).length).toBe(before);
+      const allowed = answerAgentApprovals(page);
       const result = await agentTool(tauri, 'publish_website_draft', { ...args, dryRun: false, confirmed: true, expectedPlan: plan.expectedPlan }, true);
+      allowed.stop();
       expect(result.isError, result.text).toBe(false);
       expect(JSON.parse(result.text)).toMatchObject({ sent: true, live: false, repo: 'pebble' });
       const tree = JSON.parse((await requests(page)).find((request) => request.method === 'POST' && request.url.endsWith('/git/trees'))!.body!) as { tree: Array<{ path: string }> };

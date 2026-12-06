@@ -1181,7 +1181,27 @@ const CONFIG_LOADING_VARS: &[&str] = &["CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUD
 /// that started the app would quietly replace the level picked in the panel.
 const CHOICE_OVERRIDING_VARS: &[&str] = &["CLAUDE_CODE_EFFORT_LEVEL"];
 
+/// Variables kept whatever their prefix: the subscription login the agent
+/// runs on and the folder its login and settings live in.
+const KEPT_CLAUDE_VARS: &[&str] = &["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"];
+
+/// Whether a variable of the app's own environment stays out of the child by
+/// its name alone. Every ANTHROPIC_ variable (a key, a token, a base URL, a
+/// model, a proxy, one that a release adds next month) and every
+/// CLAUDE_CODE_USE_ one (they pick Bedrock, Vertex, Foundry and the rest over
+/// the user's plan). A list of names fails open on the first one it has not
+/// heard of, which is what codex.rs's prefixes avoid.
+fn scrubbed_by_prefix(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    (upper.starts_with("ANTHROPIC_") || upper.starts_with("CLAUDE_CODE_USE_")) && !KEPT_CLAUDE_VARS.contains(&upper.as_str())
+}
+
 fn scrub_env(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(scrubbed_by_prefix) {
+            command.env_remove(&name);
+        }
+    }
     for key in REROUTING_VARS
         .iter()
         .chain(NESTED_SESSION_VARS)
@@ -2469,6 +2489,19 @@ mod tests {
     /// The skills are ours, but a later edit could still add a frontmatter key
     /// Claude Code acts on (`hooks` runs commands, `allowed-tools` widens
     /// permissions) or a `!` line it runs while loading a skill.
+    #[test]
+    fn scrub_env_drops_anthropic_and_provider_switches_by_prefix() {
+        for name in [
+            "ANTHROPIC_API_KEY", "anthropic_base_url", "ANTHROPIC_SOME_VARIABLE_ADDED_NEXT_YEAR",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_SOMETHING_NEW",
+        ] {
+            assert!(scrubbed_by_prefix(name), "{name}");
+        }
+        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "PATH", "HOME", "CLAUDE_CODE_EFFORT_LEVEL"] {
+            assert!(!scrubbed_by_prefix(name), "{name}");
+        }
+    }
+
     #[test]
     fn built_in_skills_stay_plain() {
         for (name, contents) in SKILLS {
