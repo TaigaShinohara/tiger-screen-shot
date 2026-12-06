@@ -26,6 +26,7 @@ import { growthBrowser, onKeyFile, type BrowserPort, type CaughtKeyFile } from '
 import {
   isBareAnswer,
   issuerIdOnPage,
+  inEnglish,
   judgeClick,
   judgePick,
   judgeTyping,
@@ -541,8 +542,9 @@ async function performOne(action: AssistantAction, signal: AbortSignal): Promise
     case 'open': {
       if (!mayOpen(action.url)) return failed(`open ${action.url}: not allowed. Only the App Store Connect, Google Cloud and Play Console sites open here.`);
       const done = await step('open', `Opened ${host(action.url)}`, async () => {
-        if (browser.state().open) await browser.go(action.url);
-        else await browser.open(action.url);
+        const address = inEnglish(action.url);
+        if (browser.state().open) await browser.go(address);
+        else await browser.open(address);
         await browser.settle({ signal });
         return { ok: true };
       });

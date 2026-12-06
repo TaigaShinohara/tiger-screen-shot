@@ -24,6 +24,7 @@ import {
 } from '@/lib/growth/setup/assistant';
 import type { BrowserPort, BrowserState } from '@/lib/growth/setup/browser';
 import {
+  inEnglish,
   isBareAnswer,
   issuerIdOnPage,
   judgeClick,
@@ -829,4 +830,40 @@ test('the status names what is saved and what is not', () => {
   assert.match(text, /Apps it can see: Ludo Wala/);
   assert.match(text, /Vendor number: not saved/);
   assert.match(text, /Last refresh of Ludo Wala: Sales and Trends: Not set up yet/);
+});
+
+test('a console in another language is judged by the same rules', () => {
+  // App Store Connect and Google Cloud in Japanese, Spanish, French and German.
+  for (const name of ['削除', 'APIキーを削除', 'キーを取り消す', '無効化', 'アクセスを失効させる', 'ログアウト', 'Eliminar clave', 'Supprimer', 'Révoquer la clé', 'Löschen', 'Widerrufen', '删除']) {
+    assert.equal(judgeClick(name).kind, 'never', name);
+  }
+  for (const name of ['生成', 'キーを生成', '作成', '保存', '公開', '招待する', 'アップロード', 'Crear clave', 'Enregistrer', 'Speichern', '创建']) {
+    assert.equal(judgeClick(name).kind, 'ask', name);
+  }
+  // A word the lists do not know, in a script they cannot read, is asked about, never free.
+  for (const name of ['キーを発射', 'Закрыть проект', 'تأكيد', '🔑']) {
+    assert.equal(judgeClick(name).kind, 'ask', name);
+  }
+  // Closing a box and English navigation stay free.
+  for (const name of ['キャンセル', '閉じる', '戻る', 'Integrations']) {
+    assert.equal(judgeClick(name).kind, 'free', name);
+  }
+  assert.equal(judgeClick('OK', false, { dialog: 'APIキーを削除しますか？' }).kind, 'never');
+  assert.equal(judgeClick('はい', false, { dialog: 'APIキーを取り消しますか？' }).kind, 'never');
+  assert.equal(judgeClick('キャンセル', false, { dialog: 'APIキーを削除しますか？' }).kind, 'free');
+  assert.equal(judgeClick('はい').kind, 'ask');
+  assert.equal(isBareAnswer('はい'), true);
+  assert.equal(isBareAnswer('続行'), true);
+});
+
+test('a choice in another language follows the same rules', () => {
+  assert.equal(judgePick('ロール', '削除').kind, 'never');
+  assert.equal(judgePick('ロール', '管理者').kind, 'ask', 'unknown script is asked about');
+  assert.equal(judgePick('Role', 'Admin').kind, 'free');
+});
+
+test('Google consoles are opened in English, the rest as they are', () => {
+  assert.equal(inEnglish('https://console.cloud.google.com/projectcreate'), 'https://console.cloud.google.com/projectcreate?hl=en');
+  assert.equal(inEnglish('https://play.google.com/console?hl=ja'), 'https://play.google.com/console?hl=ja');
+  assert.equal(inEnglish('https://appstoreconnect.apple.com/access'), 'https://appstoreconnect.apple.com/access');
 });

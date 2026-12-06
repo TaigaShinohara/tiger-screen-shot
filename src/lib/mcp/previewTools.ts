@@ -24,6 +24,7 @@ import { ENTER_DURATION_DEFAULT, EXIT_DURATION_DEFAULT, animationEndTime } from 
 import { GESTURE_DURATION_DEFAULT, GESTURE_TRIGGER_DEFAULT, gestureEndTime } from '@/lib/video/gestures';
 import { PREVIEW_DURATION_MAX, artboardTimeline } from '@/lib/video/timeline';
 import { PREVIEW_SCENES } from '@/lib/previewScenes';
+import { MAX_VIDEO_BYTES, blobFromBase64, fetchBlobLimited } from '@/lib/mcp/safeFetch';
 
 /** Every enter/exit preset, for the tool schemas and the error messages. */
 export const ANIMATION_PRESETS: ElementAnimationPreset[] = [
@@ -355,13 +356,9 @@ export async function saveRecordingAsset(
 
   let blob: Blob;
   if (trimmed.startsWith('data:') || /^https?:\/\//i.test(trimmed)) {
-    const response = await fetch(trimmed);
-    if (!response.ok) throw new Error(`Could not fetch that recording (HTTP ${response.status}).`);
-    blob = await response.blob();
+    blob = await fetchBlobLimited(trimmed, { limit: MAX_VIDEO_BYTES, what: 'recording', kind: 'video' });
   } else {
-    const mime = options.mimeType || 'video/mp4';
-    const response = await fetch(`data:${mime};base64,${trimmed.replace(/\s+/g, '')}`);
-    blob = await response.blob();
+    blob = await blobFromBase64(trimmed, options.mimeType || 'video/mp4', { limit: MAX_VIDEO_BYTES, what: 'recording' });
   }
   if (blob.size === 0) throw new Error('That recording was empty.');
 
