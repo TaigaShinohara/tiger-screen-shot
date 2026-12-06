@@ -149,6 +149,11 @@ export function tauriInitScript(config: TauriMockConfig): string {
      * keeps its processes when the editor reloads, so this outlives a reload
      * too: it is kept in sessionStorage, which lasts as long as the tab.
      */
+    /**
+     * The OS keychain behind abs_secret_get/set/delete, by secret name. Kept in
+     * sessionStorage like the processes, because the real one outlives a reload.
+     */
+    keychain: loadKeychain(),
     claudeProcesses: loadClaudeProcesses(),
     /** The Codex processes started and not stopped, by spawn id, with their thread. Kept like claudeProcesses. */
     codexProcesses: loadCodexProcesses(),
@@ -217,6 +222,22 @@ export function tauriInitScript(config: TauriMockConfig): string {
     chunk.set(body.bytes);
     chunk[body.bytes.length] = 0;
     return Array.from(chunk);
+  }
+
+  function loadKeychain() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('__e2e_tauri_keychain__') || '{}');
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch {
+      return {};
+    }
+  }
+  function saveKeychain() {
+    try {
+      sessionStorage.setItem('__e2e_tauri_keychain__', JSON.stringify(state.keychain));
+    } catch {
+      // A document with no storage of its own keeps it for its own life only.
+    }
   }
 
   function loadClaudeProcesses() {
@@ -522,6 +543,18 @@ export function tauriInitScript(config: TauriMockConfig): string {
       case 'abs_get_settings':
         return { show_assistant_window: false, mcp_server_enabled: false, devtools_open: false };
       case 'abs_webview_crash_info':
+        return null;
+      // The keychain (src-tauri/src/secrets.rs). A spec makes it refuse with
+      // config.errors, as a Linux with no Secret Service does.
+      case 'abs_secret_get':
+        return Object.prototype.hasOwnProperty.call(state.keychain, args.name) ? state.keychain[args.name] : null;
+      case 'abs_secret_set':
+        state.keychain[args.name] = args.value;
+        saveKeychain();
+        return null;
+      case 'abs_secret_delete':
+        delete state.keychain[args.name];
+        saveKeychain();
         return null;
       case 'abs_mcp_status':
         return { running: false, port: null, url: null };

@@ -117,6 +117,17 @@ export default defineConfig({
         // local case. CI always starts its own.
         reuseExistingServer: !process.env.CI,
         timeout: STATIC ? 600_000 : 180_000,
+        // The sign-in buttons need a client id before they do anything: GitHub's
+        // device flow needs one and no secret, and Google's sign-in will not load
+        // without one. The specs answer both providers themselves, so a made-up
+        // id is enough. An id from the shell (a .env.local counts too) wins. A
+        // dev server started by hand needs the same variables, since an
+        // existing one is reused.
+        env: {
+          ...(process.env as Record<string, string>),
+          NEXT_PUBLIC_GITHUB_CLIENT_ID: process.env.NEXT_PUBLIC_GITHUB_CLIENT_ID || 'e2e-client',
+          NEXT_PUBLIC_GOOGLE_CLIENT_ID: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || 'e2e-client.apps.googleusercontent.com',
+        },
         stdout: 'pipe',
         stderr: 'pipe',
       },

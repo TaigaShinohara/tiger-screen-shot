@@ -64,6 +64,22 @@ this:
 - **Tauri capabilities (ACL).** A command missing from `capabilities/default.json`
   or `generate_handler![...]` fails only in the real shell. The mock allows
   everything.
+- **The OS keychain itself.** The desktop keeps saved keys and tokens in the
+  macOS Keychain, Windows Credential Manager or Secret Service
+  (`src-tauri/src/secrets.rs`). The runtime answers `abs_secret_get/set/delete`
+  from a map (`tauri.keychain()`), so `secrets-keychain.spec.ts` and the Website
+  sign-in test prove the page reads and writes the right names, moves what an
+  earlier version left in localStorage, and keeps the plaintext when the
+  keychain refuses. Whether the real keychain stores a value, the splitting of
+  a long one and the editor-window-only rule are in Rust and untested here.
+- **The agent's approval dialog, past the page.** A tool call that sends
+  something out or deletes waits for a click in the app's own dialog.
+  `agent-approval.spec.ts` shows the call waits, that `confirmed` and
+  `expectedPlan` in the call stand in for nothing, and that a click the page
+  makes by script is refused (the spec's clicks are Playwright's real ones). It
+  cannot show the Rust side: the MCP server's time budget for a slow tool
+  (`SLOW_TOOLS` in `mcp_server.rs`), or that the sealed shell events cannot be
+  forged by a page.
 - **The Content Security Policy** of the desktop webview, and the sealed shell
   events (the per-launch key that stops a page from forging them). The e2e
   pages are served by a dev server without the Tauri CSP or event sealing.
@@ -216,6 +232,19 @@ Fixtures on the callback:
 - **`tauriConfig`** per file overrides for the runtime, e.g.
   `test.use({ tauriConfig: { savePath: null } })` makes the native save dialog
   cancel.
+
+**What the machine can change.** A run is meant to give the same result on any
+Mac, but two things used to depend on it:
+
+- The sign-ins need `NEXT_PUBLIC_GITHUB_CLIENT_ID` and
+  `NEXT_PUBLIC_GOOGLE_CLIENT_ID`; with none, no GitHub device code shows and
+  Google's sign-in never starts. `playwright.config.ts` gives the dev server it
+  starts made-up ids. A dev server you started by hand (it is reused) needs the
+  same two variables.
+- This fork's base language is Japanese (`DEFAULT_BASE_LOCALE`), so a new site
+  is Japanese with untranslated English text, and a publish stops at "Some lines
+  aren't translated". The publishing specs turn the translation server off and
+  answer that question (`Publish anyway`).
 
 Playwright gives every test its own browser context, so IndexedDB and
 localStorage start empty and nothing needs cleaning up between tests.

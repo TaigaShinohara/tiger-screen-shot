@@ -77,12 +77,18 @@ async function addProjectLanguage(page: Page, code: string, search: string) {
 
 /**
  * Hold the editor's next screenshot at two points: before it reads the canvas
- * (it waits for the fonts first) and after (the picture it made waits to
- * decode). Returns the two releases.
+ * (it waits for the fonts first) and after (the picture it made waits to load).
+ * Returns the two releases.
  *
  * Both are changed on the prototype. A property set on `document.fonts`
  * itself is lost when WebKit collects that object's wrapper and makes a new
  * one, which it did under load: the screenshot then went through unheld.
+ *
+ * The second hold is on the board's picture: an SVG of the canvas that
+ * `captureNodeToPng` hands to a new `Image` (`loadSvgImage`) and waits to
+ * `load`. It used to wait on `decode()` as well, which is gone, so holding that
+ * held nothing. React sets `src` as an attribute, so only code that assigns the
+ * property, as that one does, is held here.
  */
 async function holdScreenshots(page: Page) {
   await page.evaluate(() => {
@@ -91,13 +97,21 @@ async function holdScreenshots(page: Page) {
     Object.defineProperty(Object.getPrototypeOf(document.fonts), 'ready', { configurable: true, get: () => fonts.then(() => document.fonts) });
     const decoded = new Promise<void>((resolve) => (held.__releaseDecode = resolve));
     held.__decodesHeld = 0;
-    const decode = HTMLImageElement.prototype.decode;
-    HTMLImageElement.prototype.decode = function (this: HTMLImageElement) {
-      // A board's picture is an SVG of the canvas, made before it decodes.
-      if (!this.src.startsWith('data:image/svg+xml')) return decode.call(this);
-      held.__decodesHeld += 1;
-      return decoded.then(() => decode.call(this));
-    };
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!;
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true,
+      enumerable: source.enumerable,
+      get: source.get,
+      set(this: HTMLImageElement, value: string) {
+        // A board's picture is an SVG of the canvas (a foreignObject), made before it loads.
+        if (typeof value !== 'string' || !value.startsWith('data:image/svg+xml') || !value.includes('foreignObject')) {
+          source.set!.call(this, value);
+          return;
+        }
+        held.__decodesHeld += 1;
+        void decoded.then(() => source.set!.call(this, value));
+      },
+    });
   });
   return {
     readCanvas: () => page.evaluate(() => (window as unknown as { __releaseFonts: () => void }).__releaseFonts()),
@@ -700,7 +714,15 @@ test.describe('website', () => {
 
     test('GitHub sign-in asks for public repositories, and the site goes up in one commit with Pages switched on', async ({ app, page, tauri, isDesktop }) => {
       test.skip(!isDesktop, "GitHub's device sign-in and the app's HTTP client are the desktop app's");
-      test.setTimeout(150_000);
+      test.setTimeout(240_000);
+      // A new project's base language is Japanese here (DEFAULT_BASE_LOCALE), so
+      // the English site text is untranslated. Offline: no translation server
+      // answers, and a dead one is retried with pauses, which the publish waits
+      // through at its Translating step, then asks whether to go on.
+      await page.route(
+        (url) => /\/(translate|detect|health)$/.test(url.pathname),
+        (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Offline in this test' }) })
+      );
       await projectWithText(app);
       const view = await openWebsite(page);
       await makeSite(page, view);
@@ -717,6 +739,8 @@ test.describe('website', () => {
 
       await view.getByTestId('site-publish').click();
       await expect(view.getByTestId('site-publish-progress')).toBeVisible();
+      await expect(view.getByTestId('site-untranslated')).toBeVisible({ timeout: 90_000 });
+      await view.getByTestId('site-untranslated').getByRole('button', { name: 'Publish anyway' }).click();
       // The build id the site's marker carries, which the app waits to see online.
       await expect.poll(async () => (await requests()).some((request) => request.method === 'POST' && request.url.endsWith('/git/trees')), { timeout: 60_000 }).toBe(true);
       const treeRequest = (await requests()).find((request) => request.method === 'POST' && request.url.endsWith('/git/trees'))!;
@@ -750,7 +774,9 @@ test.describe('website', () => {
       const pages = JSON.parse(all.find((request) => request.method === 'POST' && request.url.endsWith('/pages'))!.body!);
       expect(pages).toEqual({ build_type: 'legacy', source: { branch: 'main', path: '/' } });
       // The Website view keeps its own sign-in: no account was signed in.
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('open-screenshot-generator.website.github') ?? 'null'))).toMatchObject({ login: 'octo', token: 'gho_website' });
+      // The desktop keeps the token in the OS keychain, never in localStorage.
+      expect(JSON.parse((await tauri.keychain())['website-github'] ?? 'null')).toMatchObject({ login: 'octo', token: 'gho_website' });
+      expect(await page.evaluate(() => localStorage.getItem('open-screenshot-generator.website.github'))).toBeNull();
       expect(await page.evaluate(() => localStorage.getItem('open-screenshot-generator.account'))).toBeNull();
       // The home page in the tree is the one the preview shows.
       const home = tree.tree.find((entry) => entry.path === 'index.html')!.content!;
