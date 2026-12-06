@@ -73,7 +73,21 @@ pb.openscrgen.app {
 		}
 	}
 
+	# The dashboard is closed to everybody but PB_ADMIN_ALLOW (default: loopback).
+	# On the neighbour's Caddy, set it in the neighbour's .env, since this block
+	# runs there. See Caddyfile for the reasoning.
+	@admin_blocked {
+		path /_/*
+		not remote_ip {$PB_ADMIN_ALLOW:127.0.0.1}
+	}
+	handle @admin_blocked {
+		respond "forbidden" 403
+	}
+
 	handle {
+		request_body {
+			max_size 32MB
+		}
 		reverse_proxy openscreengen-pocketbase:8090
 	}
 
@@ -103,13 +117,35 @@ pb.openscrgen.app {
 mcp.openscrgen.app {
 	# The editor tab's event stream. A buffering proxy turns it into silence
 	# rather than an error, and that silence reads as a hung AI client.
-	handle /tab/* {
+	# Caddy does detect text/event-stream on its own; this is explicit because
+	# the failure mode is invisible. `/tab` is the header form, `/tab/<code>` the
+	# path form kept while editors migrate.
+	@stream {
+		method GET
+		path /tab /tab/*
+	}
+	handle @stream {
 		reverse_proxy openscreengen-mcp-relay:8722 {
 			flush_interval -1
 		}
 	}
 
+	# A ticket request carries a token and a short list of room ids.
+	handle /collab/ticket {
+		request_body {
+			max_size 8KB
+		}
+		reverse_proxy openscreengen-mcp-relay:8722
+	}
+
+	# Everything else is a tool call or its reply. `upload_asset` and
+	# `export_png` carry base64 images, so this is the relay's own upload cap
+	# (32MiB) plus the JSON around it. The relay applies the lower per-route
+	# limits itself, and reads nothing for a code that has no tab.
 	handle {
+		request_body {
+			max_size 40MB
+		}
 		reverse_proxy openscreengen-mcp-relay:8722
 	}
 
@@ -119,12 +155,24 @@ mcp.openscrgen.app {
 		-Server
 	}
 
-	# NO Access-Control-Allow-Origin here either: the relay sends its own.
+	# No Access-Control-Allow-Origin here: the relay sends its own, and two
+	# copies of that header make the browser reject the response.
 
+	# The code in /mcp/<code> and /tab/<code>, and the ticket in /collab?t=...,
+	# are credentials. The access log keeps the route and drops the secret, and
+	# the header forms never reach it (Authorization is already REDACTED by
+	# default, and X-Relay-Code is deleted).
 	log {
 		output file /data/access-openscreengen-mcp.log {
 			roll_size 10MiB
 			roll_keep 5
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^(/(?:mcp|tab)/)[A-Za-z0-9]+|([?&]t=)[0-9a-f]+ $1$2
+				request>headers>X-Relay-Code delete
+			}
 		}
 	}
 }

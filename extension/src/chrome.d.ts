@@ -5,14 +5,18 @@
 declare namespace chrome {
   namespace runtime {
     const id: string;
-    function getManifest(): { version: string; [key: string]: unknown };
+    function getManifest(): {
+      version: string;
+      content_scripts?: { matches?: string[] }[];
+      [key: string]: unknown;
+    };
     function sendMessage<T = unknown, R = unknown>(message: T): Promise<R>;
     const lastError: { message?: string } | undefined;
     const onMessage: {
       addListener(
         callback: (
           message: any,
-          sender: { tab?: { id?: number } },
+          sender: { id?: string; url?: string; origin?: string; tab?: { id?: number; url?: string } },
           sendResponse: (response?: any) => void
         ) => boolean | void
       ): void;
@@ -44,5 +48,12 @@ declare namespace chrome {
       target: { tabId: number };
       files: string[];
     }): Promise<unknown[]>;
+  }
+
+  namespace storage {
+    const local: {
+      get(keys: string | string[]): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+    };
   }
 }

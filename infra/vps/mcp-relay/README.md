@@ -22,8 +22,9 @@ against the live artboards. A browser tab cannot open a socket, so on the web
 the two halves need somewhere to meet:
 
 ```
-  Claude Code ──POST /mcp/<code>──►   relay   ──SSE /tab/<code>──►  editor tab
-              ◄─────── JSON ────────         ◄── POST .../reply ───
+  Claude Code ──POST /mcp ─────────►   relay   ──SSE /tab ──────►  editor tab
+              ◄─────── JSON ────────         ◄── POST /tab/reply ───
+        (the code travels in a header; the older /mcp/<code> paths still work)
 ```
 
 That is all this container is. It holds no design state, parses no tool call,
@@ -47,11 +48,17 @@ client:
 
 ```
 claude mcp add --transport http open-screenshot-generator https://mcp.openscrgen.app/mcp/<code>
+claude mcp add --transport http open-screenshot-generator https://mcp.openscrgen.app/mcp --header "Authorization: Bearer <code>"
 ```
+
+The second line is the header form. It keeps the code out of every access log
+and is what the editor will show once it moves over; the first is the form the
+editor shows today. See [the transition](../README.md#moving-the-relay-to-header-codes).
 
 ### The security model, in one paragraph
 
-The code in the URL is the entire credential. The tab generates 128 random bits,
+The code is the entire credential (in the URL path today, in a header from
+the next editor release). The tab generates 128 random bits,
 keeps them in `localStorage` so the URL survives a reload, and never sends them
 anywhere but here. Someone who does not have a code can reach no tab, and codes
 are not enumerable from this service. What a code grants is narrow by
@@ -64,17 +71,48 @@ Connect mints a new one.
 The relay itself holds no secret, which is why it needs no `.env` and why
 restarting it costs nothing but a reconnect.
 
+Because the code is the credential, the relay is built so a stranger gets
+nothing for guessing and cannot hurt the box trying:
+
+- **Nothing is read before the code names a connected tab.** A call for a code
+  with no tab gets a 16 KiB read, enough to answer in the caller's own request
+  id; a reply for a tab that does not exist is not read at all.
+- **Body sizes.** An ordinary call is capped at `MCP_MAX_BODY` (2 MiB). Only a
+  body that names `upload_asset` within its first 4 KB, for a connected tab, may
+  reach `MCP_MAX_UPLOAD_BODY` (32 MiB); a reply may reach `MCP_MAX_REPLY_BODY`
+  (32 MiB) only while a call is in flight. Every body being read draws on one
+  shared budget (`MCP_BODY_BUDGET`, 96 MiB): past it the answer is 503, and the
+  bytes are given back.
+- **Per address** (the address Caddy reports): at most `MCP_MAX_STREAMS_PER_IP`
+  (12) open streams, `MCP_STREAMS_PER_MINUTE` (30) new streams, `MCP_CALLS_PER_MINUTE`
+  (600) calls and `MCP_STRANGER_PER_MINUTE` (30) requests that name a code with
+  no tab.
+- **No takeover.** While a code has a live stream, a stream for it from a
+  different address is refused with 409. The same address may open up to four
+  (a second tab, or a reconnect before the old socket was noticed to be dead).
+  If a person changes network while connected, they may wait until the old stream
+  is declared dead (twenty seconds of pings, then the socket closes) before the
+  tab can reconnect.
+- **Expiry.** A stream is ended after `MCP_STREAM_MAX_AGE_MS` (12 hours) and the
+  tab reconnects by itself.
+- **The container is capped** (`mem_limit`, CPU and process limits in
+  `docker-compose.yml`), and Caddy caps request bodies in front of it.
+
 ### Operating it
 
 | | |
 | --- | --- |
-| Health | `curl https://mcp.openscrgen.app/healthz` → `{"ok":true,"tabs":N,"collab":{...}}` |
+| Health | `curl https://mcp.openscrgen.app/healthz` → `{"ok":true}`; the counts are for the operator, from inside the container |
+| Tests | `npm test` in this folder (node 20+, nothing to install) |
 | Logs | `docker compose logs -f openscreengen-mcp-relay` |
 | Restart | `docker compose restart openscreengen-mcp-relay` (drops every stream; tabs reconnect on their own) |
 | State | None. It is safe to redeploy at any time |
 
-Two knobs, both with sane defaults and neither normally set:
-`MCP_CALL_TIMEOUT_MS` (190s) and `MCP_MAX_TABS` (500).
+Knobs, all with sane defaults and none normally set: `MCP_CALL_TIMEOUT_MS`
+(190s), `MCP_MAX_TABS` (500), the body and per-address numbers above, and
+`RELAY_LEGACY_PATHS=0` once every client uses the header form.
+`RELAY_TRUST_PROXY=0` makes the limits use the socket address instead of
+Caddy's `X-Forwarded-For`; leave it on behind Caddy.
 
 ### Why SSE and not WebSocket
 
@@ -117,20 +155,26 @@ here are already encrypted when they arrive.
 A session needs an account, which the browser cannot be trusted to check on its
 own. So:
 
-1. the editor POSTs `/collab/ticket` with its PocketBase token
+1. the editor POSTs `/collab/ticket` with its PocketBase token, and optionally
+   `{"rooms": [...]}`: the room ids this ticket is for (up to 8)
 2. this container asks the database `GET /api/openscreengen/collab/whoami`, which
    is the one route [070_collab.pb.js](../pb-hooks/070_collab.pb.js) adds
-3. a valid answer mints a **single use ticket** that expires in a minute
-4. the socket is opened as `wss://…/collab?t=<ticket>`, and the ticket is burned
-   on the way in
+3. a valid answer mints a **ticket** that expires in 15 minutes and may be used
+   again, because y-webrtc reconnects to the same URL by itself
+4. the socket is opened as `wss://…/collab?t=<ticket>`
 
 The ticket rather than the token goes in the URL because a URL ends up in proxy
-logs and browser history, so whatever is in it has to be worthless a minute
-later.
+logs and browser history, so whatever is in it has to expire and grant little.
+The Caddy log drops the `t` parameter as well.
 
-`POCKETBASE_URL` is what switches this on. **Unset, the check is skipped and
-anybody may signal**, which is correct on a laptop and wrong on the internet.
-The compose file sets it.
+A ticket belongs to one user; a user holds at most five (`COLLAB_TICKETS_PER_USER`,
+the oldest is replaced) and ten sockets. A ticket made with a room list can join
+only those rooms, `COLLAB_REQUIRE_ROOM=1` refuses tickets without one, and
+`subscribe` takes at most eight topics.
+
+`POCKETBASE_URL` is what switches this on, and **the container refuses to start
+without it**. A laptop sets `COLLAB_ALLOW_ANONYMOUS=1` instead (the local compose
+override does), which skips the check and lets anybody signal.
 
 ### The protocol, and why the WebSocket is hand rolled
 
@@ -149,12 +193,15 @@ frames are the easy half of that spec.
 
 | | |
 | --- | --- |
-| In use now | `curl https://mcp.openscrgen.app/healthz` → `collab: {rooms, sockets, auth}` |
-| Auth off | `collab.auth` is `false`, meaning `POCKETBASE_URL` is unset |
+| In use now | from inside the container: `docker compose exec openscreengen-mcp-relay wget -qO- http://127.0.0.1:8722/healthz` → `collab: {rooms, sockets, tickets, auth}`. The public `/healthz` answers `{"ok":true}` and nothing else |
+| Auth off | `collab.auth` is `false`: `COLLAB_ALLOW_ANONYMOUS=1` is set, which is for a laptop |
 | Restart | Drops every session. Editors reconnect on their own, and nobody loses work: every peer holds the whole document |
 
 Caps, all far above real use and none normally changed: 64 sockets to a room,
-5000 rooms, 512KB a message.
+5000 rooms, 8 rooms a socket, 512KB a message, 200 messages per 10 seconds per
+socket, 2000 sockets in all and 20 per address (`COLLAB_MAX_SOCKETS`,
+`COLLAB_MAX_SOCKETS_PER_IP`, `COLLAB_MAX_SOCKETS_PER_USER`). `COLLAB_ALLOWED_ORIGINS`
+(comma separated) restricts the browser origins that may open a socket.
 
 ### What the operator still has to provide
 

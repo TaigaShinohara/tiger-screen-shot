@@ -28,34 +28,36 @@ pb.openscrgen.app {
 	# The admin door.
 	#
 	# /_/ is PocketBase's own dashboard, and no user token covers it, so the only
-	# defences are PocketBase's own auth rate limit and a good password. A basic
-	# auth layer in front removes the public login form entirely and costs
-	# nothing: it is used by one person.
+	# defences used to be PocketBase's own auth rate limit and a good password.
+	# It is now closed to everybody except the addresses in PB_ADMIN_ALLOW, which
+	# defaults to loopback alone: from the internet the dashboard answers 403.
+	#
+	# To use it, put your own address (space separated, CIDR ranges allowed) in
+	# /opt/openscreengen/.env and recreate the caddy container:
+	#
+	#     PB_ADMIN_ALLOW=203.0.113.7 198.51.100.0/24
+	#
+	# Or leave it closed and reach the dashboard through a tunnel:
+	#
+	#     ssh -L 8090:localhost:8090 box   # with the local override's port mapping
+	#
+	# A basic auth layer on top is still worth adding when the allowed address is
+	# not a fixed one. It is left out of the repo because the hash belongs on the
+	# box: **this repository is public**, and a bcrypt hash in a public repository
+	# is an offline cracking target with the username and the URL next to it.
 	#
 	# Deliberately NOT extended to /api/*. The dashboard's own XHR cannot carry a
 	# basic auth credential the browser has only bound to a different path
 	# prefix, and a superuser token is already what stands between /api/* and the
-	# world.
-	#
-	# Left commented because the hash belongs on the box and not in this repo:
-	# **this repository is public**, and a bcrypt hash in a public repository is
-	# an offline cracking target with the username and the URL sitting next to
-	# it. On the VPS, run
-	#
-	#     docker compose exec caddy caddy hash-password --plaintext 'the-password'
-	#
-	# paste the result below, uncomment, then validate and restart:
-	#
-	#     docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-	#     docker compose restart caddy
-	#
-	# @admin path /_/*
-	# handle @admin {
-	# 	basic_auth {
-	# 		openscreengen $2a$14$REPLACE_WITH_A_REAL_HASH
-	# 	}
-	# 	reverse_proxy openscreengen-pocketbase:8090
-	# }
+	# world. The sign-in routes there are rate limited by PocketBase itself, see
+	# pb-migrations/1786500000_openscreengen_ratelimit.js.
+	@admin_blocked {
+		path /_/*
+		not remote_ip {$PB_ADMIN_ALLOW:127.0.0.1}
+	}
+	handle @admin_blocked {
+		respond "forbidden" 403
+	}
 
 	handle /api/realtime {
 		reverse_proxy openscreengen-pocketbase:8090 {
@@ -64,6 +66,11 @@ pb.openscrgen.app {
 	}
 
 	handle {
+		# Posted screenshots are the biggest body this takes. PocketBase has its
+		# own per-field limits; this is the backstop in front of them.
+		request_body {
+			max_size 32MB
+		}
 		reverse_proxy openscreengen-pocketbase:8090
 	}
 
@@ -98,14 +105,34 @@ mcp.openscrgen.app {
 	# The editor tab's event stream. A buffering proxy turns this into silence
 	# rather than an error, and silence here reads as "the AI client hung".
 	# Caddy does detect text/event-stream on its own; this is explicit because
-	# the failure mode is invisible.
-	handle /tab/* {
+	# the failure mode is invisible. `/tab` is the header form, `/tab/<code>` the
+	# path form kept while editors migrate.
+	@stream {
+		method GET
+		path /tab /tab/*
+	}
+	handle @stream {
 		reverse_proxy openscreengen-mcp-relay:8722 {
 			flush_interval -1
 		}
 	}
 
+	# A ticket request carries a token and a short list of room ids.
+	handle /collab/ticket {
+		request_body {
+			max_size 8KB
+		}
+		reverse_proxy openscreengen-mcp-relay:8722
+	}
+
+	# Everything else is a tool call or its reply. `upload_asset` and
+	# `export_png` carry base64 images, so this is the relay's own upload cap
+	# (32MiB) plus the JSON around it. The relay applies the lower per-route
+	# limits itself, and reads nothing for a code that has no tab.
 	handle {
+		request_body {
+			max_size 40MB
+		}
 		reverse_proxy openscreengen-mcp-relay:8722
 	}
 
@@ -118,10 +145,21 @@ mcp.openscrgen.app {
 	# No Access-Control-Allow-Origin here: the relay sends its own, and two
 	# copies of that header make the browser reject the response.
 
+	# The code in /mcp/<code> and /tab/<code>, and the ticket in /collab?t=...,
+	# are credentials. The access log keeps the route and drops the secret, and
+	# the header forms never reach it (Authorization is already REDACTED by
+	# default, and X-Relay-Code is deleted).
 	log {
 		output file /data/access-openscreengen-mcp.log {
 			roll_size 10MiB
 			roll_keep 5
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp ^(/(?:mcp|tab)/)[A-Za-z0-9]+|([?&]t=)[0-9a-f]+ $1$2
+				request>headers>X-Relay-Code delete
+			}
 		}
 	}
 }

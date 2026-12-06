@@ -83,6 +83,31 @@ const ORIGINS = CONFIGURED.length ? CONFIGURED : DEFAULT_ORIGINS;
 const ANY_ORIGIN = ORIGINS.includes('*');
 
 /**
+ * Which `Host` headers this answers to.
+ *
+ * DNS rebinding turns the origin check above into nothing: a page on
+ * evil.example whose name is re-pointed at 127.0.0.1 is same-origin with this
+ * server, so it sends no Origin header, needs no CORS and reads every reply.
+ * What it cannot change is the Host header, which still says evil.example. So
+ * the name has to be one of ours: loopback, the HOST this was told to bind, or
+ * a name listed in ALLOWED_HOSTS for the odd VM setup.
+ */
+const ALLOWED_HOSTS = new Set(
+  ['localhost', '127.0.0.1', '[::1]', HOST, ...(process.env.ALLOWED_HOSTS || '').split(',')]
+    .map((h) => String(h).trim().toLowerCase())
+    .filter(Boolean)
+    .map((h) => (h.includes(':') && !h.startsWith('[') ? `[${h}]` : h))
+);
+
+function hostAllowed(hostHeader) {
+  const host = String(hostHeader || '').trim().toLowerCase();
+  if (!host) return false;
+  // Strip the port: `127.0.0.1:8787`, `[::1]:8787`, `localhost`.
+  const name = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+  return ALLOWED_HOSTS.has(name);
+}
+
+/**
  * The CORS headers for one request, or null when that page may not call us.
  *
  * user-agent has to be in the allow list even though it looks like a header no
@@ -173,6 +198,12 @@ function route(url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  if (!hostAllowed(req.headers.host)) {
+    log(`refused host ${req.headers.host}`);
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: { message: 'This host name is not allowed.', type: 'invalid_request_error' } }));
+    return;
+  }
   const cors = corsFor(req);
   if (cors === null) {
     // Named origins only, and this is not one. Answered without any

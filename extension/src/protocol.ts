@@ -66,3 +66,10 @@ export type AdapterMessage =
 export type RunResponse =
   | { ok: true; text: string }
   | { ok: false; code: ErrorCode; message: string };
+
+/** bridge -> background: what the content script asks about its own page. */
+export type OriginCommand =
+  | { type: 'abs-origin-status' }
+  | { type: 'abs-origin-approve' };
+
+export type OriginStatus = { verdict: 'allowed' | 'needs-approval' | 'refused'; origin: string | null };

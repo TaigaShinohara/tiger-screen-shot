@@ -38,6 +38,14 @@ const MAX_JSON_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 15 * 60_000;
 /** Rows kept for /v1/admin/stats. `current` comes from the client, so the table needs a ceiling. */
 const MAX_STAT_ROWS = 10_000;
+/**
+ * Of those, how many may name a version this server never published. A check is
+ * unauthenticated, so anybody can ask as 7.3.1 on any platform; a real install
+ * runs a published build (or a development one, which is a handful). Past this
+ * many, an unknown version is counted under "other" so the table cannot be
+ * filled by guessing.
+ */
+const MAX_UNPUBLISHED_STAT_ROWS = 200;
 /** A refused request body up to this size is read and dropped. A larger one closes the connection instead. */
 const DRAIN_LIMIT_BYTES = 64 * 1024;
 
@@ -149,15 +157,21 @@ export function createUpdateServer({
   const store = openStore(dataDir, log);
 
   // Since the last start. Counting happens in memory and is lost on restart.
-  const stats = { since: new Date().toISOString(), checks: new Map(), offered: new Map(), full: false };
+  const stats = { since: new Date().toISOString(), checks: new Map(), offered: new Map(), full: false, unpublished: 0 };
 
-  function countCheck(channel, platform, current) {
+  function countCheck(channel, platform, reported) {
+    const published = store.isPublished(reported);
+    let current = reported;
+    if (!published && !stats.checks.has(`${channel} ${platform} ${reported}`) && stats.unpublished >= MAX_UNPUBLISHED_STAT_ROWS) {
+      current = 'other';
+    }
     const key = `${channel} ${platform} ${current}`;
     const row = stats.checks.get(key);
     if (row) {
       row.count += 1;
     } else if (stats.checks.size < MAX_STAT_ROWS) {
       stats.checks.set(key, { channel, platform, current, count: 1 });
+      if (!published && current !== 'other') stats.unpublished += 1;
     } else if (!stats.full) {
       stats.full = true;
       log(`[updates] stats hold ${MAX_STAT_ROWS} rows, so new combinations are not counted until a restart`);
@@ -214,6 +228,9 @@ export function createUpdateServer({
   }
 
   function healthz(req, res) {
+    // `channels` says which version each channel serves. That is public anyway
+    // (the update check returns it), so it stays; nothing about the box's own
+    // counters or state is added to this answer.
     const channels = Object.fromEntries(CHANNELS.map((channel) => [channel, store.pointers[channel]?.version ?? null]));
     sendJson(res, 200, { ok: true, channels });
   }

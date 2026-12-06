@@ -131,4 +131,7 @@ startup and from then on changes it only through the admin API, so a file
 edited by hand is picked up at the next restart.
 
 Checks are counted in memory, so `/v1/admin/stats` starts from nothing at every
-restart.
+restart. The check route is unauthenticated, so the table is bounded: at most
+10,000 rows, and at most 200 of those for a version this server never published.
+Past that, an unknown version is counted under `other`, so asking as a made up
+version on every platform cannot fill the table.

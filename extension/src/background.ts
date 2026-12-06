@@ -1,12 +1,15 @@
 import type {
   AdapterMessage,
   ErrorCode,
+  OriginCommand,
+  OriginStatus,
   PageMessage,
   RunResponse,
   WebProviderId,
 } from './protocol';
 import { PAGE_SOURCE } from './protocol';
 import { WEB_ADAPTERS, WEB_PROVIDER_IDS } from '../../src/lib/ai/webAdapters';
+import { judgeOrigin, originOfUrl, originsOfMatches, validateGenerate } from './origins';
 
 /**
  * Routes one generate request: find (or open) the assistant's tab in the
@@ -40,7 +43,47 @@ const SITES = Object.fromEntries(
 /** requestId -> the studio tab waiting on it, so progress can be routed back. */
 const pending = new Map<string, { pageTabId: number; siteTabId?: number }>();
 
+/** A few at a time: each one drives a real tab in the user's account. */
+const MAX_PENDING = 3;
+
+const APPROVED_KEY = 'approvedOrigins';
+
+/** The origins the bridge is injected on. The manifest is the only list. */
+const LISTED = originsOfMatches(chrome.runtime.getManifest().content_scripts?.[0]?.matches ?? []);
+
+async function readApproved(): Promise<string[]> {
+  const stored = await chrome.storage.local.get(APPROVED_KEY);
+  const list = stored[APPROVED_KEY];
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/** The page behind a message, judged from the sender the browser reports. */
+async function verdictFor(sender: { id?: string; url?: string; tab?: { id?: number; url?: string } }): Promise<OriginStatus> {
+  // The sender's URL is set by the browser, not by anything the page sent. A
+  // message from some other extension, or from a context with no tab, is refused.
+  if (sender.id !== chrome.runtime.id || sender.tab?.id === undefined) return { verdict: 'refused', origin: null };
+  const origin = originOfUrl(sender.url);
+  return { verdict: judgeOrigin(origin, { listed: LISTED, approved: await readApproved() }), origin };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // The bridge asks about its own page, and records the user's yes.
+  if (isOriginCommand(message)) {
+    void (async () => {
+      const status = await verdictFor(sender);
+      if (message.type === 'abs-origin-status') {
+        sendResponse(status);
+        return;
+      }
+      if (status.verdict === 'needs-approval' && status.origin) {
+        const approved = await readApproved();
+        if (!approved.includes(status.origin)) await chrome.storage.local.set({ [APPROVED_KEY]: [...approved, status.origin] });
+      }
+      sendResponse({ ok: status.verdict !== 'refused' });
+    })();
+    return true;
+  }
+
   // Progress hops from the adapter back to whichever studio tab asked.
   if (isAdapterMessage(message)) {
     const entry = pending.get(message.requestId);
@@ -65,6 +108,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'cancel') {
     const entry = pending.get(message.requestId);
+    // Only the tab that started a request can stop it.
+    if (entry && entry.pageTabId !== pageTabId) return;
     if (entry?.siteTabId !== undefined) {
       void chrome.tabs.sendMessage(entry.siteTabId, {
         type: 'abs-cancel',
@@ -76,14 +121,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'generate') {
-    pending.set(message.requestId, { pageTabId });
-    void handleGenerate(message, pageTabId)
-      .then((text) => sendResponse({ ok: true, text } satisfies RunResponse))
-      .catch((error: unknown) => {
+    void (async () => {
+      // The page's own say-so is not enough: the origin comes from the sender,
+      // and has to be listed and approved here as well as in the bridge.
+      const status = await verdictFor(sender);
+      if (status.verdict !== 'allowed') {
+        sendResponse({
+          ok: false,
+          code: 'cancelled',
+          message: status.verdict === 'needs-approval' ? 'This site has not been allowed to use the extension.' : 'This site is not one the extension is set up for.',
+        } satisfies RunResponse);
+        return;
+      }
+      const checked = validateGenerate(message.payload, WEB_PROVIDER_IDS);
+      if (!checked.ok) {
+        sendResponse({ ok: false, code: 'unknown', message: `The request was refused: ${checked.reason}.` } satisfies RunResponse);
+        return;
+      }
+      if (pending.has(message.requestId) || pending.size >= MAX_PENDING) {
+        sendResponse({ ok: false, code: 'unknown', message: 'Too many requests are running. Wait for one to finish.' } satisfies RunResponse);
+        return;
+      }
+      pending.set(message.requestId, { pageTabId });
+      try {
+        const text = await handleGenerate(message, pageTabId);
+        sendResponse({ ok: true, text } satisfies RunResponse);
+      } catch (error: unknown) {
         const { code, msg } = normalize(error);
         sendResponse({ ok: false, code, message: msg } satisfies RunResponse);
-      })
-      .finally(() => pending.delete(message.requestId));
+      } finally {
+        pending.delete(message.requestId);
+      }
+    })();
     return true; // async response
   }
 });
@@ -169,6 +238,11 @@ function isPageMessage(value: unknown): value is PageMessage {
     value !== null &&
     (value as { source?: unknown }).source === PAGE_SOURCE
   );
+}
+
+function isOriginCommand(value: unknown): value is OriginCommand {
+  const type = (value as { type?: unknown })?.type;
+  return type === 'abs-origin-status' || type === 'abs-origin-approve';
 }
 
 function isAdapterMessage(value: unknown): value is AdapterMessage {

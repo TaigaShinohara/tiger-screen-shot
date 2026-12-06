@@ -862,8 +862,16 @@ function fetchAvatar(url) {
     // sign-in route a request forwarder pointed at anything the caller names.
     // The caller cannot name it today (both URLs come from the provider's own
     // answer), and this is what keeps that true if the shape of that answer
-    // ever changes.
-    if (!/^https:\/\/([a-z0-9-]+\.)*(googleusercontent\.com|githubusercontent\.com)\//i.test(clean)) {
+    // ever changes. The hosts are the two CDNs that serve a profile picture,
+    // not every subdomain of their domains: a hosting subdomain of either one
+    // can serve a page of somebody's choosing.
+    //
+    // PocketBase's $http.send follows redirects and has no switch for it, so a
+    // 3xx from an allowed host would be followed to wherever it points. Nothing
+    // read there reaches the caller (the body is kept only when it is a small
+    // image, and stored as the user's own avatar), so what is left is a blind
+    // GET. The checks below on status, type and size are what bound it.
+    if (!/^https:\/\/(lh[0-9]\.googleusercontent\.com|avatars\.githubusercontent\.com)\/[^\s]*$/i.test(clean)) {
       return null;
     }
     const res = $http.send({ url: clean, method: 'GET', timeout: 8 });
