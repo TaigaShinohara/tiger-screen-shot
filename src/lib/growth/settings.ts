@@ -5,6 +5,7 @@
 // uploading and reading, on the App Store and on Google Play.
 
 import { useCallback, useEffect, useState } from 'react';
+import { readSecret, subscribeSecrets, writeSecret } from '@/lib/secretStore';
 
 const STORAGE_KEY = 'open-screenshot-generator.growth';
 
@@ -45,7 +46,11 @@ export interface GrowthSettings {
   aiWriter?: 'auto' | 'claude' | 'codex' | 'panel';
   /** Which new reviews Growth tells the user about (reviewAlerts.ts): all of them unless set. */
   reviewAlerts?: 'all' | 'low' | 'off';
-  /** A Slack incoming webhook that new reviews are posted to, in the desktop app. */
+  /**
+   * A Slack incoming webhook that new reviews are posted to, in the desktop app.
+   * A secret: it is kept with the others (src/lib/secretStore.ts), not in this
+   * object's localStorage entry, and is merged back in when the settings are read.
+   */
   slackWebhook?: string;
   /** The stores the user told the Ask AI assistant their app is on, so setup shows only those. */
   setupStores?: Array<'appstore' | 'playstore'>;
@@ -61,7 +66,7 @@ const DEFAULTS: Required<Pick<GrowthSettings, 'shareWithClients' | 'refreshHours
 let current: GrowthSettings | null = null;
 const listeners = new Set<() => void>();
 
-function read(): GrowthSettings {
+function readBlob(): GrowthSettings {
   if (typeof window === 'undefined') return {};
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -70,6 +75,44 @@ function read(): GrowthSettings {
   } catch {
     return {};
   }
+}
+
+function writeBlob(value: GrowthSettings): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    // Private mode or a full quota: the choice lasts until reload.
+  }
+}
+
+let movingWebhook = false;
+
+/**
+ * An earlier version kept the webhook inside this object. Move it to the secret
+ * store, and take it out of localStorage only once the store has really saved it.
+ */
+function moveLegacyWebhook(webhook: string): void {
+  if (movingWebhook) return;
+  movingWebhook = true;
+  void (async () => {
+    try {
+      const kept = readSecret('slack-webhook');
+      const saved = kept !== null && kept !== '' ? true : await writeSecret('slack-webhook', webhook);
+      if (!saved) return;
+      const rest = readBlob();
+      delete rest.slackWebhook;
+      writeBlob(rest);
+    } finally {
+      movingWebhook = false;
+    }
+  })();
+}
+
+function read(): GrowthSettings {
+  const { slackWebhook: legacyWebhook, ...rest } = readBlob();
+  if (typeof legacyWebhook === 'string' && legacyWebhook) moveLegacyWebhook(legacyWebhook);
+  const webhook = readSecret('slack-webhook') || (typeof legacyWebhook === 'string' ? legacyWebhook : '');
+  return webhook ? { ...rest, slackWebhook: webhook } : rest;
 }
 
 let listening = false;
@@ -87,6 +130,12 @@ function listenAcrossWindows(): void {
     current = read();
     listeners.forEach((listener) => listener());
   });
+  // The webhook comes from the keychain on the desktop, which loads after the first read.
+  subscribeSecrets((name) => {
+    if (name !== null && name !== 'slack-webhook') return;
+    current = read();
+    listeners.forEach((listener) => listener());
+  });
 }
 
 export function getGrowthSettings(): GrowthSettings & typeof DEFAULTS {
@@ -101,12 +150,11 @@ export function readGrowthSettingsFresh(): GrowthSettings & typeof DEFAULTS {
 }
 
 export function setGrowthSettings(patch: Partial<GrowthSettings>): void {
+  listenAcrossWindows();
   current = { ...(current ?? read()), ...patch };
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-  } catch {
-    // Private mode or a full quota: the choice lasts until reload.
-  }
+  const { slackWebhook, ...rest } = current;
+  if ('slackWebhook' in patch) void writeSecret('slack-webhook', slackWebhook?.trim() ? slackWebhook : null);
+  writeBlob(rest);
   listeners.forEach((listener) => listener());
 }
 

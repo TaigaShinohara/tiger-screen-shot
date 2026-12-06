@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { OpenScreenshotGeneratorLayout } from "@/components/open-screenshot-generator/OpenScreenshotGeneratorLayout";
 import { AppReadySignal } from "@/components/open-screenshot-generator/AppReadySignal";
+import { SecretsGate } from "@/components/open-screenshot-generator/SecretsGate";
 import { EditorChromeSkeleton } from "@/components/open-screenshot-generator/EditorChromeSkeleton";
 import { PANEL_PARAM } from "@/lib/panels/url";
 
@@ -31,12 +32,12 @@ function EditorOrPanel() {
   const params = useSearchParams();
   if (params.get(PANEL_PARAM)) return <DetachedPanelsWindow />;
   return (
-    <>
+    <SecretsGate>
       <OpenScreenshotGeneratorLayout />
       {/* Closes the desktop splash. A panel window must never send it: the
           splash belongs to the editor's first paint, not to a tool window. */}
       <AppReadySignal />
-    </>
+    </SecretsGate>
   );
 }
 

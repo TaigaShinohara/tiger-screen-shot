@@ -11,6 +11,7 @@ mod migrate;
 mod oauth;
 mod panels;
 mod png_write;
+mod secrets;
 mod settings;
 mod splash;
 mod updater;
@@ -89,6 +90,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             settings::abs_get_settings,
             event_key::abs_event_key,
+            secrets::abs_secret_get,
+            secrets::abs_secret_set,
+            secrets::abs_secret_delete,
             splash::abs_app_ready,
             web_session::abs_web_start,
             web_session::abs_web_cancel,

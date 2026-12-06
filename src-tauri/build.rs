@@ -9,6 +9,9 @@
 const COMMANDS: &[&str] = &[
     "abs_get_settings",
     "abs_event_key",
+    "abs_secret_get",
+    "abs_secret_set",
+    "abs_secret_delete",
     "abs_app_ready",
     "abs_web_start",
     "abs_web_cancel",
