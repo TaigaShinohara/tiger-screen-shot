@@ -8,6 +8,7 @@
 // hand it over. Everything else the room needs (who you are, what colour you
 // draw in, which board you are on) it works out by itself.
 
+import { roomKeysInKeychain } from '@/lib/collab/roomKeys';
 import React from 'react';
 import {
   CopyIcon,
@@ -114,7 +115,9 @@ export function CollabDialog({
             <p className="text-xs leading-relaxed text-muted-foreground">
               Anyone holding this link can edit this project, so treat it like a key. The half
               after the # never reaches any server: it is what encrypts the session between the
-              people in it.
+              people in it. {roomKeysInKeychain()
+                ? 'This device keeps the key in the system keychain.'
+                : 'This browser keeps the key unencrypted.'}
             </p>
 
             {/* A link can outlive a session: the key is remembered with the

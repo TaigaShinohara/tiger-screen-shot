@@ -295,6 +295,7 @@ import {
   rememberJoined,
   type CollabInvite,
 } from '@/lib/collab/links';
+import { roomKeyFor } from '@/lib/collab/roomKeys';
 import {
   buildShareUrl,
   clearSharedSlugFromUrl,
@@ -5385,7 +5386,7 @@ export function OpenScreenshotGeneratorLayout() {
     // ever exists on this device. A project with one but not the other has no
     // invite yet: the dialog offers to make one.
     setCollabInvite(
-      link?.shareSlug && link?.collabKey ? { slug: link.shareSlug, key: link.collabKey } : null
+      link?.shareSlug && roomKeyFor(link) ? { slug: link.shareSlug, key: roomKeyFor(link)! } : null
     );
   }, [activeProjectId, discoverSession, isCloudAvailable]);
 
@@ -5604,7 +5605,7 @@ export function OpenScreenshotGeneratorLayout() {
         const shared = await setCloudProjectShared(link.recordId, activeProjectId, true);
         slug = shared.shareSlug;
       }
-      let key = options.rotate ? '' : link.collabKey ?? '';
+      let key = options.rotate ? '' : roomKeyFor(link) ?? '';
       if (!key) {
         key = newRoomKey();
         await setCloudLinkCollabKey(activeProjectId, key);
@@ -11932,15 +11933,15 @@ const generateRandomProjectName = (): string => {
       try {
         let link = await db.cloudLinks.get(args.projectId);
         if (!link || JSON.stringify(link) !== JSON.stringify(plan.link) || getDiscoverSession() !== plan.session || activeProjectIdRef.current !== args.projectId || JSON.stringify([projectNameRef.current, artboardsRef.current, projectOpenTokenRef.current]) !== snapshot) throw new Error('The project or collaboration link changed. Preview again.');
-        if (!link.collabKey) link = await setFirstCollaborationKey(args.projectId, JSON.stringify(link), newRoomKey());
+        if (!roomKeyFor(link)) link = await setFirstCollaborationKey(args.projectId, JSON.stringify(link), newRoomKey());
         if (getDiscoverSession() !== plan.session || activeProjectIdRef.current !== args.projectId || JSON.stringify([projectNameRef.current, artboardsRef.current, projectOpenTokenRef.current]) !== snapshot) throw new Error('The project or account changed. Inspect the room before retrying.');
         collabProjectRef.current = args.projectId;
-        await collabRef.current.start(link.shareSlug, link.collabKey!);
+        await collabRef.current.start(link.shareSlug, roomKeyFor(link)!);
         if (activeProjectIdRef.current !== args.projectId || getDiscoverSession() !== plan.session) {
           collabRef.current.stop();
           throw new Error('The project or account changed while joining.');
         }
-        setCollabInvite({ slug: link.shareSlug, key: link.collabKey! });
+        setCollabInvite({ slug: link.shareSlug, key: roomKeyFor(link)! });
         return { projectId: args.projectId, dryRun: false, started: true, connectionStatus: 'check_sync_status' };
       } finally { collabWorkRef.current = false; setIsCollabWorking(false); }
     },

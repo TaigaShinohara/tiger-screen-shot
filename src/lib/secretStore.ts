@@ -30,6 +30,8 @@ const SECRETS = {
   'ai-settings': 'open-screenshot-generator.ai-settings',
   // Its own key; an earlier version kept it inside the growth settings (growth/settings.ts moves it).
   'slack-webhook': 'open-screenshot-generator.growth.slack-webhook',
+  // One JSON map of local project id to live-session room key (collab/roomKeys.ts).
+  'collab-room-keys': 'open-screenshot-generator.collab.room-keys',
 } as const;
 
 export type SecretName = keyof typeof SECRETS;
