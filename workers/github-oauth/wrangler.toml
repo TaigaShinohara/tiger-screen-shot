@@ -2,16 +2,43 @@ name = "osg-github-oauth"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
-# Origins allowed to start a sign-in and receive a token. Anything else is
-# refused before GitHub is involved. Add your dev port here, not a wildcard.
+# PRODUCTION. `npx wrangler deploy` uses these values and nothing else.
+#
+# ALLOWED_ORIGINS: the origins that may start a sign-in and receive a token.
+# Anything else is refused before GitHub is involved. Production lists the
+# deployed editor only: no localhost, no wildcard. A page on localhost can be
+# anybody's local server, and a token posted to it is a token handed over.
+#
+# PUBLIC_REPO_ORIGINS: the subset of those that may ask for `gist public_repo`
+# (the Website view publishing to GitHub Pages). Every other origin gets `gist`
+# whatever it asks for. Empty or missing means nobody may ask for public_repo.
 [vars]
-ALLOWED_ORIGINS = "https://editor.openscrgen.app,http://localhost:9002"
+ALLOWED_ORIGINS = "https://editor.openscrgen.app"
+PUBLIC_REPO_ORIGINS = "https://editor.openscrgen.app"
 
 # GITHUB_CLIENT_ID is public, but it lives here rather than in the frontend so
 # the whole OAuth config sits in one place.
 GITHUB_CLIENT_ID = "Ov23likBcErPInB2ox1m"
 
+# DEVELOPMENT. `npx wrangler dev --env dev` (npm run dev) and `wrangler deploy
+# --env dev` for a worker of its own named osg-github-oauth-dev.
+#
+# It has its own GitHub OAuth App, so a token minted from a local page belongs
+# to an app that has nothing else on it. Create one at
+# https://github.com/settings/developers with the callback
+# http://localhost:8787/callback, put its client id below, and put its secret in
+# `.dev.vars` (git-ignored) as GITHUB_CLIENT_SECRET=... . `vars` are not
+# inherited between environments, so every one is repeated here.
+[env.dev]
+name = "osg-github-oauth-dev"
+
+[env.dev.vars]
+ALLOWED_ORIGINS = "http://localhost:9002"
+PUBLIC_REPO_ORIGINS = "http://localhost:9002"
+GITHUB_CLIENT_ID = ""
+
 # GITHUB_CLIENT_SECRET is a secret and must NOT go in this file. Run:
 #   npx wrangler secret put GITHUB_CLIENT_SECRET
 # then paste the secret VALUE at the prompt. The argument is the NAME; passing
 # the secret itself there stores your credential in plain sight as the name.
+# For the dev worker add `--env dev`.

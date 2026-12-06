@@ -493,6 +493,15 @@ test('stats count each check by channel, platform and version, and each offer by
   assert.deepEqual(counts, [...counts].sort((a, b) => b - a));
 });
 
+test('stats cannot be filled by asking as versions that were never published', async () => {
+  for (let i = 0; i < 260; i += 1) await statusOf(check(`linux/x86_64/deb/9.${i}.0`));
+  const stats = (await admin('GET', '/v1/admin/stats')).body as Stats;
+  const invented = stats.checks.filter((row) => row.current.startsWith('9.'));
+  assert.ok(invented.length <= 200, `${invented.length} invented rows`);
+  const other = stats.checks.find((row) => row.current === 'other' && row.platform === 'linux-x86_64-deb');
+  assert.ok(other && other.count >= 60, 'the rest are counted under other');
+});
+
 test('an unknown route is a 404, and a wrong method a 405 that names the right ones', async () => {
   const unknown = await fetch(`${base}/v2/desktop`);
   assert.equal(unknown.status, 404);

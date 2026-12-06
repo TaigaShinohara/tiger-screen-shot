@@ -52,7 +52,10 @@ server answers both spellings anyway, but every other endpoint you try will not.
 | `GET /healthz` | Is it up |
 
 Environment: `PORT` (8787), `HOST` (127.0.0.1), `MAX_BODY` (32 MB), `ALLOW_ORIGINS`
-(the browser origins allowed to call it, comma separated).
+(the browser origins allowed to call it, comma separated), `ALLOWED_HOSTS` (extra
+`Host` names it answers to, comma separated). A request whose `Host` header is not
+loopback, `HOST` or listed there gets a 403: that is what stops a DNS rebinding
+page, which has no `Origin` to check, from reading the replies.
 
 **Supported:** system and developer messages, multi-turn history, image parts as
 `data:` URLs or `http(s)` URLs, `response_format` of `json_object` or
