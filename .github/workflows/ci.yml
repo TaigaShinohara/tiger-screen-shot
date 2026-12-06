@@ -152,5 +152,5 @@ jobs:
         working-directory: src-tauri
         run: >-
           setsid --wait cargo test --locked --
-          --skip stop_kills_the_prompt_it_was_pressed_for_and_no_other
+          --test-threads=1 --skip stop_kills_the_prompt_it_was_pressed_for_and_no_other
           --skip a_window_that_goes_takes_its_own_prompts_and_no_other
