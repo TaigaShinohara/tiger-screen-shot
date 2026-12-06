@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-claude-forget-folder"
+description = "Enables the abs_claude_forget_folder command without any pre-configured scope."
+commands.allow = ["abs_claude_forget_folder"]
+
+[[permission]]
+identifier = "deny-abs-claude-forget-folder"
+description = "Denies the abs_claude_forget_folder command without any pre-configured scope."
+commands.deny = ["abs_claude_forget_folder"]

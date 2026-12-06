@@ -1,3 +1,83 @@
+//! Every app command is listed here, so none is callable until a capability
+//! grants its `allow-<command>` permission (capabilities/*.json). Without a
+//! manifest the app's own commands answer every window of the local origin,
+//! the splash and the detached panels included. When a command is added to
+//! `generate_handler!` in lib.rs, add it to COMMANDS and to the capability of
+//! each window kind that calls it; `every_command_is_listed` in lib.rs fails
+//! the test run when the two drift.
+
+const COMMANDS: &[&str] = &[
+    "abs_get_settings",
+    "abs_event_key",
+    "abs_app_ready",
+    "abs_web_start",
+    "abs_web_cancel",
+    "abs_web_login",
+    "abs_web_close",
+    "abs_web_clear_sessions",
+    "abs_web_capture",
+    "abs_webview_crash_info",
+    "abs_mcp_start",
+    "abs_mcp_stop",
+    "abs_mcp_status",
+    "abs_mcp_connection_config",
+    "abs_mcp_respond",
+    "abs_mcp_write_png",
+    "abs_write_export_png",
+    "abs_pick_export_path",
+    "abs_mcp_bridge_nonce",
+    "abs_claude_detect",
+    "abs_claude_start",
+    "abs_claude_send",
+    "abs_claude_close_input",
+    "abs_claude_stop",
+    "abs_claude_list",
+    "abs_claude_page_epoch",
+    "abs_claude_pick_folder",
+    "abs_claude_forget_folder",
+    "abs_claude_read_project_image",
+    "abs_claude_prompt",
+    "abs_claude_prompt_stop",
+    "abs_codex_detect",
+    "abs_codex_start",
+    "abs_codex_send",
+    "abs_codex_interrupt",
+    "abs_codex_stop",
+    "abs_codex_list",
+    "abs_codex_page_epoch",
+    "abs_codex_prompt",
+    "abs_codex_prompt_stop",
+    "abs_oauth_start",
+    "abs_oauth_await",
+    "abs_oauth_cancel",
+    "abs_update_state",
+    "abs_update_check",
+    "abs_update_install",
+    "abs_update_flushed",
+    "abs_capture_devices",
+    "abs_capture_start_device",
+    "abs_capture_create_simulator",
+    "abs_capture_apps",
+    "abs_capture_tidy_status_bar",
+    "abs_capture_appearance",
+    "abs_capture_launch",
+    "abs_capture_screenshot",
+    "abs_capture_record_start",
+    "abs_capture_record_stop",
+    "abs_growth_browser_open",
+    "abs_growth_browser_place",
+    "abs_growth_browser_go",
+    "abs_growth_browser_nav",
+    "abs_growth_browser_allow",
+    "abs_growth_browser_run",
+    "abs_growth_browser_close",
+    "abs_growth_browser_info",
+    "abs_web_agent_event",
+];
+
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run the Tauri build script");
 }

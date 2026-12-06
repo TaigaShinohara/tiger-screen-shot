@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-update-state"
+description = "Enables the abs_update_state command without any pre-configured scope."
+commands.allow = ["abs_update_state"]
+
+[[permission]]
+identifier = "deny-abs-update-state"
+description = "Denies the abs_update_state command without any pre-configured scope."
+commands.deny = ["abs_update_state"]

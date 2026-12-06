@@ -150,7 +150,7 @@ async function postOnTabBus(page: Page, isDesktop: boolean, message: Record<stri
   await page.evaluate(
     ({ bus, message }) => {
       const channel = new BroadcastChannel(bus.channel);
-      channel.postMessage(bus.event ? { event: bus.event, payload: message } : message);
+      channel.postMessage(bus.event ? { event: bus.event, payload: { k: 'e2e-shell-key', d: message } } : message);
       channel.close();
     },
     { bus: tabBus(isDesktop), message }
@@ -164,7 +164,7 @@ async function editorWindowId(page: Page, isDesktop: boolean): Promise<string> {
       new Promise<string>((resolve) => {
         const channel = new BroadcastChannel(bus.channel);
         channel.onmessage = (event: MessageEvent) => {
-          const message = (bus.event ? (event.data?.event === bus.event ? event.data.payload : null) : event.data) as {
+          const message = (bus.event ? (event.data?.event === bus.event ? event.data.payload?.d : null) : event.data) as {
             type?: string;
             to?: string;
             from?: string;
@@ -174,7 +174,7 @@ async function editorWindowId(page: Page, isDesktop: boolean): Promise<string> {
           resolve(message.from);
         };
         const rollCall = { type: 'roll-call', from: 'test-window' };
-        channel.postMessage(bus.event ? { event: bus.event, payload: rollCall } : rollCall);
+        channel.postMessage(bus.event ? { event: bus.event, payload: { k: 'e2e-shell-key', d: rollCall } } : rollCall);
       }),
     tabBus(isDesktop)
   );

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-mcp-stop"
+description = "Enables the abs_mcp_stop command without any pre-configured scope."
+commands.allow = ["abs_mcp_stop"]
+
+[[permission]]
+identifier = "deny-abs-mcp-stop"
+description = "Denies the abs_mcp_stop command without any pre-configured scope."
+commands.deny = ["abs_mcp_stop"]

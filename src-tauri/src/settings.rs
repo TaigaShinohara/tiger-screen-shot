@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuItemBuilder, SubmenuBuilder};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 /// The frontend can listen on this channel for live settings updates.
 const SETTINGS_EVENT_CHANNEL: &str = "abs-settings-changed";
@@ -128,7 +128,7 @@ fn update<R: Runtime>(app: &AppHandle<R>, apply: impl FnOnce(&mut AppSettings)) 
         settings.clone()
     };
     save(app, &snapshot);
-    let _ = app.emit(SETTINGS_EVENT_CHANNEL, &snapshot);
+    crate::event_key::emit_to_editors(app, SETTINGS_EVENT_CHANNEL, &snapshot);
 }
 
 /// The window a window-scoped menu action applies to: the focused one, falling
@@ -396,7 +396,7 @@ pub fn register<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             MENU_ID_QUIT => app.exit(0),
             // The dialog lives in the frontend; just ask it to open.
             MENU_ID_ABOUT => {
-                let _ = app.emit_to("main", ABOUT_EVENT_CHANNEL, ());
+                let _ = crate::event_key::emit_to(app, "main", ABOUT_EVENT_CHANNEL, &());
             }
             MENU_ID_CHECK_UPDATES => crate::updater::request_check(app),
             _ => {}

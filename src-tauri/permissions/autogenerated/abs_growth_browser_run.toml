@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-growth-browser-run"
+description = "Enables the abs_growth_browser_run command without any pre-configured scope."
+commands.allow = ["abs_growth_browser_run"]
+
+[[permission]]
+identifier = "deny-abs-growth-browser-run"
+description = "Denies the abs_growth_browser_run command without any pre-configured scope."
+commands.deny = ["abs_growth_browser_run"]

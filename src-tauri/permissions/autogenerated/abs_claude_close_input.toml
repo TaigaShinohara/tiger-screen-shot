@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-claude-close-input"
+description = "Enables the abs_claude_close_input command without any pre-configured scope."
+commands.allow = ["abs_claude_close_input"]
+
+[[permission]]
+identifier = "deny-abs-claude-close-input"
+description = "Denies the abs_claude_close_input command without any pre-configured scope."
+commands.deny = ["abs_claude_close_input"]

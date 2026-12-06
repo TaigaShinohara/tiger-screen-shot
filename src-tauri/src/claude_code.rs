@@ -2145,23 +2145,32 @@ pub(crate) struct OnceDir {
 
 impl OnceDir {
     pub(crate) fn create(prefix: &str) -> Result<OnceDir, String> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or_default();
-        let name = format!("{prefix}-{}-{stamp}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let root = std::env::temp_dir().join(name);
+        // An unguessable name, and a folder that is the user's alone from the
+        // moment it exists: the instructions written here can quote the user's
+        // listing, and a name built from the pid and the clock could be
+        // predicted and made first by another program, which would then own
+        // what the run read and wrote.
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|e| e.to_string())?;
+        let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("{prefix}-{suffix}"));
         let cwd = root.join("work");
-        std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            // The instructions written here can quote the user's listing.
-            let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
-        }
+        private_dir(&root)?;
+        private_dir(&cwd)?;
         Ok(OnceDir { root, cwd })
     }
+}
+
+/// Creates one new folder (its parent must exist), readable by the owner only
+/// from the start, and fails if the name is taken, link or not.
+fn private_dir(path: &std::path::Path) -> Result<(), String> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path).map_err(|e| format!("could not create {}: {e}", path.display()))
 }
 
 impl Drop for OnceDir {
@@ -3381,5 +3390,25 @@ mod tests {
         std::fs::write(root.join("system-prompt.md"), "x").unwrap();
         drop(dir);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn a_one_shot_folder_is_private_from_creation_and_unpredictable() {
+        let (first, second) = (OnceDir::create("osg-once-test").unwrap(), OnceDir::create("osg-once-test").unwrap());
+        assert_ne!(first.root, second.root);
+        let name = first.root.file_name().unwrap().to_string_lossy().into_owned();
+        // 16 random bytes after the prefix, and no pid or clock to guess from.
+        let suffix = name.strip_prefix("osg-once-test-").unwrap();
+        assert_eq!(suffix.len(), 32);
+        assert!(suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for path in [&first.root, &first.cwd] {
+                assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o700, "{path:?}");
+            }
+        }
+        // A name that is taken (by anything, a link included) is never reused.
+        assert!(private_dir(&first.root).is_err());
     }
 }

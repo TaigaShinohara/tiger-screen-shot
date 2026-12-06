@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-capture-screenshot"
+description = "Enables the abs_capture_screenshot command without any pre-configured scope."
+commands.allow = ["abs_capture_screenshot"]
+
+[[permission]]
+identifier = "deny-abs-capture-screenshot"
+description = "Denies the abs_capture_screenshot command without any pre-configured scope."
+commands.deny = ["abs_capture_screenshot"]

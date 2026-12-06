@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-update-install"
+description = "Enables the abs_update_install command without any pre-configured scope."
+commands.allow = ["abs_update_install"]
+
+[[permission]]
+identifier = "deny-abs-update-install"
+description = "Denies the abs_update_install command without any pre-configured scope."
+commands.deny = ["abs_update_install"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-claude-stop"
+description = "Enables the abs_claude_stop command without any pre-configured scope."
+commands.allow = ["abs_claude_stop"]
+
+[[permission]]
+identifier = "deny-abs-claude-stop"
+description = "Denies the abs_claude_stop command without any pre-configured scope."
+commands.deny = ["abs_claude_stop"]
