@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-app-ready"
+description = "Enables the abs_app_ready command without any pre-configured scope."
+commands.allow = ["abs_app_ready"]
+
+[[permission]]
+identifier = "deny-abs-app-ready"
+description = "Denies the abs_app_ready command without any pre-configured scope."
+commands.deny = ["abs_app_ready"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-mcp-connection-config"
+description = "Enables the abs_mcp_connection_config command without any pre-configured scope."
+commands.allow = ["abs_mcp_connection_config"]
+
+[[permission]]
+identifier = "deny-abs-mcp-connection-config"
+description = "Denies the abs_mcp_connection_config command without any pre-configured scope."
+commands.deny = ["abs_mcp_connection_config"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-capture-create-simulator"
+description = "Enables the abs_capture_create_simulator command without any pre-configured scope."
+commands.allow = ["abs_capture_create_simulator"]
+
+[[permission]]
+identifier = "deny-abs-capture-create-simulator"
+description = "Denies the abs_capture_create_simulator command without any pre-configured scope."
+commands.deny = ["abs_capture_create_simulator"]

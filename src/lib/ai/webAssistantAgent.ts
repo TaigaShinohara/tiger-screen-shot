@@ -11,14 +11,16 @@
  * Injected as a Tauri initialization script, so it runs before the page's own
  * scripts on every top-level navigation. Two channels:
  *   - Rust -> here: the shell calls window.__absAgent.dispatch / .cancel via eval.
- *   - here -> app:  Tauri events on WEB_EVENT_CHANNEL (progress / result / error
- *     / ready), authorised for this remote origin by the assistant capability.
+ *   - here -> app:  the `abs_web_agent_event` command (progress / result /
+ *     error / ready), the one command the assistant capability grants this
+ *     remote origin. It has no `emit`, so a page cannot fire an event at the
+ *     editor; Rust forwards the reports sealed (src-tauri/src/web_session.rs).
  *
  * Bundled to src-tauri/assistant/agent.js by `npm run build:assistant-agent`.
  */
 
-import { emit } from '@tauri-apps/api/event';
-import { WEB_EVENT_CHANNEL, adapterForHost, type WebAdapter } from './webAdapters';
+import { invoke } from '@tauri-apps/api/core';
+import { adapterForHost, type WebAdapter } from './webAdapters';
 import { DriverError, runSession, detectLoginState, type DriverImage } from './webDriverCore';
 
 interface DispatchJob {
@@ -43,7 +45,7 @@ const FLAG = '__absAgentInstalled';
 function send(payload: Record<string, unknown>): void {
   // A remote page without IPC access (wrong capability, or an intermediate
   // login origin) would throw here; never let that break the page.
-  void emit(WEB_EVENT_CHANNEL, payload).catch(() => {});
+  void invoke('abs_web_agent_event', { event: payload }).catch(() => {});
 }
 
 function install(config: WebAdapter): void {

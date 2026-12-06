@@ -340,7 +340,15 @@ export function McpServerStatus({
             )}
           />
           <span className="font-semibold tracking-tight">MCP</span>
-          <span className={cn('text-muted-foreground', desktop && running && 'tabular-nums')}>{pillLabel}</span>
+          <span
+            className={cn(
+              'text-muted-foreground',
+              desktop && running && 'tabular-nums',
+              desktop && running && status.movedFromDefault && 'text-amber-600 dark:text-amber-400'
+            )}
+          >
+            {pillLabel}
+          </span>
         </button>
       </DialogTrigger>
 
@@ -371,6 +379,13 @@ export function McpServerStatus({
             <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
               The server is currently off. Turn it on from the menu bar:{' '}
               <span className="font-medium">Settings ▸ Run MCP server for external AI tools</span>.
+            </p>
+          )}
+
+          {desktop && running && status.movedFromDefault && (
+            <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              Port 8722 is in use, so the server runs on :{status.port}. A client set up for 8722 will not connect until
+              you copy the URL below into it again.
             </p>
           )}
 

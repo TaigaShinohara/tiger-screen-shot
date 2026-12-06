@@ -192,7 +192,7 @@ export async function runLoopbackFlow(
     const result = await abortableSignIn(
       invoke<{ code?: string; state?: string; error?: string }>(
         'abs_oauth_await',
-        { port, timeoutSecs: options.timeoutSecs ?? 300 }
+        { port, timeoutSecs: options.timeoutSecs ?? 300, expectedState: options.expectedState ?? null }
       ),
       options.signal
     );

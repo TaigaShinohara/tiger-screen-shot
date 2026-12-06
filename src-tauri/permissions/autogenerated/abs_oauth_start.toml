@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-oauth-start"
+description = "Enables the abs_oauth_start command without any pre-configured scope."
+commands.allow = ["abs_oauth_start"]
+
+[[permission]]
+identifier = "deny-abs-oauth-start"
+description = "Denies the abs_oauth_start command without any pre-configured scope."
+commands.deny = ["abs_oauth_start"]

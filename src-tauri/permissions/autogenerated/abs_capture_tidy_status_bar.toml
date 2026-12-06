@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-capture-tidy-status-bar"
+description = "Enables the abs_capture_tidy_status_bar command without any pre-configured scope."
+commands.allow = ["abs_capture_tidy_status_bar"]
+
+[[permission]]
+identifier = "deny-abs-capture-tidy-status-bar"
+description = "Denies the abs_capture_tidy_status_bar command without any pre-configured scope."
+commands.deny = ["abs_capture_tidy_status_bar"]

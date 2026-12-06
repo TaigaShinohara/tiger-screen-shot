@@ -14,6 +14,7 @@
  */
 
 import { isTauri } from '@/lib/desktop';
+import { listenToShell } from '@/lib/shellEvents';
 import { WEB_EVENT_CHANNEL, type WebProviderId } from './webAdapters';
 import type { OperationRecorder } from './operationLog';
 
@@ -158,9 +159,10 @@ interface AgentEvent {
   loggedIn?: boolean;
 }
 
-let nextId = 0;
+/** Unguessable: Rust also forwards a report only for the request it queued. */
 function requestId(): string {
-  return `abs_web_${Date.now()}_${nextId++}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `abs_web_${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 /** The desktop embedded-webview path is only available inside the Tauri shell. */
@@ -202,7 +204,6 @@ export async function runViaEmbeddedWebview(
   const { onStage, signal, timeoutMs = 5 * 60_000, recorder } = options;
   const { provider } = request;
   const { invoke } = await import('@tauri-apps/api/core');
-  const { listen } = await import('@tauri-apps/api/event');
 
   const id = requestId();
 
@@ -247,8 +248,8 @@ export async function runViaEmbeddedWebview(
 
     const images: BridgeImage[] = request.images;
 
-    void listen<AgentEvent>(WEB_EVENT_CHANNEL, (event) => {
-      const msg = event.payload;
+    // Sealed by Rust with the shell key (shellEvents.ts); a page cannot forge it.
+    void listenToShell<AgentEvent>(WEB_EVENT_CHANNEL, (msg) => {
       if (msg.requestId !== id) return;
       if (msg.type === 'progress' && msg.stage) {
         // Each stage transition gets a fresh clock. Without this, a run that

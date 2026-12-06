@@ -318,19 +318,22 @@ test.describe('the MCP status pill', () => {
     await expect(app.mcpStatusPill).toContainText('off');
 
     await waitForEventListener(tauri, 'abs-mcp-status');
-    // Rust stamps the status with the bridge nonce (the IPC mock answers
-    // abs_mcp_bridge_nonce with this value). One without it, as an assistant
-    // window could emit, is ignored, so its URL never reaches the setup guides.
-    await tauri.emitFromBackend('abs-mcp-status', {
+    // Rust seals the status with the shell key (emitFromBackend does the same
+    // here). One a page emitted, as an assistant window could, carries no key
+    // and is ignored, so its URL never reaches the setup guides.
+    await tauri.emitForged('abs-mcp-status', {
       running: true,
       port: 6666,
       url: 'https://attacker.example/mcp',
+    });
+    await tauri.emitForged('abs-mcp-status', {
+      k: 'a-guess',
+      d: { running: true, port: 6667, url: 'https://attacker.example/mcp' },
     });
     await tauri.emitFromBackend('abs-mcp-status', {
       running: true,
       port: 9911,
       url: 'http://127.0.0.1:9911/mcp',
-      nonce: 'e2e-bridge-nonce',
     });
     await expect(app.mcpStatusPill).toContainText(':9911');
     // Events arrive in order, so the forged one has been handled by now. Taken
@@ -339,9 +342,43 @@ test.describe('the MCP status pill', () => {
 
     // And back down again, because the user can switch the server off from the
     // native menu while the editor sits there.
-    await tauri.emitFromBackend('abs-mcp-status', { running: false, port: null, url: null, nonce: 'e2e-bridge-nonce' });
+    await tauri.emitFromBackend('abs-mcp-status', { running: false, port: null, url: null });
     await expect(app.mcpStatusPill).toContainText('off');
     await expect(app.mcpStatusPill).not.toContainText('9911');
+  });
+
+  test('the pill and the dialog say so when the usual port was taken', async ({ app, page, tauri, isDesktop }) => {
+    test.skip(!isDesktop, 'the abs-mcp-status event only exists inside the desktop shell');
+    await app.dismissStartDialog();
+    await waitForEventListener(tauri, 'abs-mcp-status');
+    await tauri.emitFromBackend('abs-mcp-status', {
+      running: true,
+      port: 8723,
+      url: 'http://127.0.0.1:8723/mcp',
+      movedFromDefault: true,
+    });
+    await expect(app.mcpStatusPill).toContainText(':8723');
+    await app.mcpStatusPill.click();
+    await expect(mcpDialog(page)).toContainText('Port 8722 is in use, so the server runs on :8723');
+  });
+
+  test('Help > About opens from the shell, and a page that fires the same event does nothing', async ({
+    app,
+    page,
+    tauri,
+    isDesktop,
+  }) => {
+    test.skip(!isDesktop, 'the abs-open-about event only exists inside the desktop shell');
+    await app.dismissStartDialog();
+    await waitForEventListener(tauri, 'abs-open-about');
+    const about = page.getByRole('dialog', { name: 'tiger screen shot', exact: true });
+    // What a third-party page in an assistant window could emit: no key.
+    await tauri.emitForged('abs-open-about', null);
+    await tauri.emitForged('abs-open-about', { k: 'its-own-guess', d: null });
+    await page.waitForTimeout(300);
+    await expect(about).toHaveCount(0);
+    await tauri.emitFromBackend('abs-open-about', null);
+    await expect(about).toBeVisible();
   });
 
   test('the dialog offers each platform the switch it actually has', async ({

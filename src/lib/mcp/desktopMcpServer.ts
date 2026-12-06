@@ -3025,7 +3025,7 @@ const TOOLS: ToolDef[] = [
         artboardId: { type: 'string', description: 'Defaults to the active artboard.' },
         scale: { type: 'number', description: 'Output scale, 0.1 to 4. 1 = the artboard\'s real pixel size. Use 0.25 for a quick look.' },
         save: { type: 'boolean', description: 'Write the PNG to disk and return its path.' },
-        directory: { type: 'string', description: 'Folder to save into. Defaults to "Open Screenshot Generator" in your Downloads.' },
+        directory: { type: 'string', description: 'Folder to save into. Defaults to "Open Screenshot Generator" in your Downloads. Any other folder has to be one the user picked in the app\'s Export dialog first.' },
         fileName: { type: 'string', description: 'File name for the saved PNG. Defaults to the artboard name. Name it after the language too when exporting several.' },
         includeImage: { type: 'boolean', description: 'Also return the image inline. Defaults to true, or false when save is set.' },
         locale: { type: 'string', description: 'Render this language (a code from list_locales). The canvas is switched, captured, and switched back.' },
@@ -3055,7 +3055,7 @@ const TOOLS: ToolDef[] = [
       properties: {
         scale: { type: 'number', description: 'Output scale, 0.1 to 4. Defaults to 1.' },
         save: { type: 'boolean', description: 'Write the files to disk. Defaults to true.' },
-        directory: { type: 'string', description: 'Folder to save into. Defaults to "Open Screenshot Generator" in your Downloads.' },
+        directory: { type: 'string', description: 'Folder to save into. Defaults to "Open Screenshot Generator" in your Downloads. Any other folder has to be one the user picked in the app\'s Export dialog first.' },
         includeImage: { type: 'boolean', description: 'Also return every image inline. Defaults to false, it is a lot of data.' },
         locale: { type: 'string', description: 'Render this language (a code from list_locales). The canvas is switched, captured, and switched back.' },
       },
@@ -4084,6 +4084,8 @@ export interface McpServerStatus {
   running: boolean;
   port: number | null;
   url: string | null;
+  /** The usual port was taken, so a client set up for it will not find the server. */
+  movedFromDefault?: boolean;
 }
 
 export interface McpConnectionConfig {
@@ -4108,28 +4110,21 @@ export async function getMcpStatus(): Promise<McpServerStatus> {
 /**
  * Subscribe to server on/off changes (fired when the Settings toggle flips).
  *
- * Believed only with the bridge nonce Rust stamps on it. The assistant windows
- * host third-party sites and may emit events, and a forged status would put
- * their URL into the setup guides the MCP dialog hands the user.
+ * Heard only when sealed with the shell key (shellEvents.ts). The assistant
+ * windows host third-party sites and may be able to emit, and a forged status
+ * would put their URL into the setup guides the MCP dialog hands the user.
  */
 export async function listenMcpStatus(
   cb: (status: McpServerStatus) => void
 ): Promise<() => void> {
   if (!isTauri()) return () => {};
-  const { invoke } = await import('@tauri-apps/api/core');
-  const { listen } = await import('@tauri-apps/api/event');
-  let nonce: string;
   try {
-    nonce = await invoke<string>('abs_mcp_bridge_nonce');
+    const { listenToShell } = await import('@/lib/shellEvents');
+    return await listenToShell<McpServerStatus>(MCP_STATUS_EVENT, ({ running, port, url, movedFromDefault }) => {
+      cb({ running, port, url, movedFromDefault });
+    });
   } catch (error) {
-    console.error('The MCP status listener could not read the bridge nonce', error);
+    console.error('The MCP status listener could not read the shell key', error);
     return () => {};
   }
-  if (!nonce) return () => {};
-  const unlisten = await listen<McpServerStatus & { nonce?: string }>(MCP_STATUS_EVENT, (e) => {
-    if (e.payload?.nonce !== nonce) return;
-    const { running, port, url } = e.payload;
-    cb({ running, port, url });
-  });
-  return () => unlisten();
 }

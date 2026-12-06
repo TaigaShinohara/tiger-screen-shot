@@ -1900,8 +1900,8 @@ export function OpenScreenshotGeneratorLayout() {
     let disposed = false;
     let unlisten: () => void = () => {};
     (async () => {
-      const { listen } = await import('@tauri-apps/api/event');
-      unlisten = await listen('abs-open-about', () => setIsAboutOpen(true));
+      const { listenToShell } = await import('@/lib/shellEvents');
+      unlisten = await listenToShell<null>('abs-open-about', () => setIsAboutOpen(true));
       if (disposed) unlisten();
     })();
     return () => {

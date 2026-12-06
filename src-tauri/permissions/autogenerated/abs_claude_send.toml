@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-abs-claude-send"
+description = "Enables the abs_claude_send command without any pre-configured scope."
+commands.allow = ["abs_claude_send"]
+
+[[permission]]
+identifier = "deny-abs-claude-send"
+description = "Denies the abs_claude_send command without any pre-configured scope."
+commands.deny = ["abs_claude_send"]
