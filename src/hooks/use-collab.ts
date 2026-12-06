@@ -32,6 +32,10 @@ export interface UseCollabOptions {
   getProjectName: () => string;
   /** The room's document changed. Called with the whole board list. */
   onRemote: (boards: ArtboardState[], projectName: string | null) => void;
+  /** Keep the canvas as a version before the room's document changes it. */
+  keepSafety?: (label: string) => void;
+  /** The room's document was not applied (a large removal). */
+  onRejected?: (reason: 'mass-removal') => void;
 }
 
 export interface CollabHandle {
@@ -59,6 +63,8 @@ export function useCollab({
   getBoards,
   getProjectName,
   onRemote,
+  keepSafety,
+  onRejected,
 }: UseCollabOptions): CollabHandle {
   const sessionRef = useRef<CollabSession | null>(null);
   const [status, setStatus] = useState<CollabStatus>('off');
@@ -68,8 +74,8 @@ export function useCollab({
 
   // Everything the session calls back into is read through refs, so a session
   // started ten renders ago still talks to the current editor.
-  const callbacks = useRef({ getBoards, getProjectName, onRemote });
-  callbacks.current = { getBoards, getProjectName, onRemote };
+  const callbacks = useRef({ getBoards, getProjectName, onRemote, keepSafety, onRejected });
+  callbacks.current = { getBoards, getProjectName, onRemote, keepSafety, onRejected };
 
   const me: CollabUser | null = viewer
     ? {
@@ -112,6 +118,8 @@ export function useCollab({
           getInitialBoards: () => callbacks.current.getBoards(),
           getProjectName: () => callbacks.current.getProjectName(),
           onRemote: (boards, name) => callbacks.current.onRemote(boards, name),
+          keepSafety: (label) => callbacks.current.keepSafety?.(label),
+          onRejected: (reason) => callbacks.current.onRejected?.(reason),
           onPeers: setPeers,
           onStatus: setStatus,
         });

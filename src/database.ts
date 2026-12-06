@@ -8,6 +8,7 @@ import type { CloudProjectLink } from './lib/cloud/links';
 import type { AccountProjectLink } from './lib/account/links';
 import type { ProjectVersion } from './lib/versions/store';
 import type { AgentChatRecord } from './lib/claudeCode/chats';
+import { markDatabaseClosed } from './lib/databaseStatus';
 
 export class ProjectDatabase extends Dexie {
   projects!: Table<Project, string>; // <Type, KeyType>
@@ -159,6 +160,8 @@ db.on('versionchange', () => {
     'Another window of tiger screen shot opened a newer version of the local database. Reload this window to catch up.'
   );
   db.close();
+  // Every write from here on rejects, and the savers swallow that. Say so.
+  markDatabaseClosed();
   return false;
 });
 

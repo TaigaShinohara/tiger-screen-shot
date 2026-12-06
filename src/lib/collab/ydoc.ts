@@ -54,6 +54,7 @@
 
 import * as Y from 'yjs';
 import type { ArtboardElement, ArtboardState } from '@/types/artboard';
+import { cleanRecord, COLLAB_LIMITS } from './validate';
 
 /** Transactions we started ourselves. Remote ones carry anything but this. */
 export const LOCAL_ORIGIN = 'osg-local';
@@ -120,13 +121,17 @@ function applyPlain(map: Y.Map<unknown>, source: Record<string, unknown>, skip: 
   }
 }
 
+/**
+ * A map as a plain object. What a peer wrote is untrusted, so it goes through
+ * validate.ts: no prototype keys, bounded sizes, image sources only `asset:`.
+ */
 function plainOf(map: Y.Map<unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+  const entries: Array<[string, unknown]> = [];
   for (const [key, value] of map.entries()) {
     if (value instanceof Y.AbstractType) continue; // the nested element collections
-    out[key] = value;
+    entries.push([key, value]);
   }
-  return out;
+  return cleanRecord(entries);
 }
 
 /**
@@ -240,9 +245,9 @@ export function readArtboards(doc: Y.Doc): ArtboardState[] {
   const boardsMap = boardMap(doc);
   const boards: ArtboardState[] = [];
 
-  for (const id of orderedIds(boardOrder(doc), boardsMap)) {
+  for (const id of orderedIds(boardOrder(doc), boardsMap).slice(0, COLLAB_LIMITS.MAX_BOARDS)) {
     const entry = boardsMap.get(id);
-    if (!entry) continue;
+    if (!entry || !(entry instanceof Y.Map)) continue;
     const plain = plainOf(entry);
     const elements: ArtboardElement[] = [];
     const elementMap = entry.get(ELEMENTS);
@@ -252,9 +257,9 @@ export function readArtboards(doc: Y.Doc): ArtboardState[] {
         order instanceof Y.Array
           ? orderedIds(order as Y.Array<string>, elementMap as Y.Map<unknown>)
           : [...(elementMap as Y.Map<unknown>).keys()];
-      for (const elementId of list) {
+      for (const elementId of list.slice(0, COLLAB_LIMITS.MAX_ELEMENTS_PER_BOARD)) {
         const element = (elementMap as Y.Map<Y.Map<unknown>>).get(elementId);
-        if (element) elements.push(plainOf(element) as unknown as ArtboardElement);
+        if (element instanceof Y.Map) elements.push({ ...plainOf(element), id: elementId } as unknown as ArtboardElement);
       }
     }
     boards.push({

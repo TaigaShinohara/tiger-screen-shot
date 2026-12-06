@@ -138,7 +138,13 @@ export function createUndoStore(storage: UndoStorage, options: UndoStoreOptions)
     inOrder(projectId, async () => {
       await saveOptions.after?.catch(() => undefined);
       await storage.transaction(async (tx) => {
-        if (snapshot.history.length === 0) return;
+        if (snapshot.history.length === 0) {
+          // Nothing to keep. Returning here left the last stack behind, and the
+          // next load would hand back an undo that no longer matches the tab.
+          await tx.deleteEntriesOf(projectId);
+          await tx.deleteStack(projectId);
+          return;
+        }
         const keys = snapshot.history.map((entry) => {
           let key = keyOf.get(entry);
           if (!key) {
