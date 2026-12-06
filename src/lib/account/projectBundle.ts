@@ -14,6 +14,7 @@
 //   - A single local .json file: blobs inlined as base64, so an export stays
 //     one file and we avoid pulling in a zip dependency.
 
+import { keepLocalCopyBeforeOverwrite } from '@/lib/versions/keepBeforeOverwrite';
 import { db } from '@/database';
 import { isAssetRef, assetIdFromRef } from '@/lib/mediaStore';
 import { canOpenAsProject } from '@/lib/projectCanvas';
@@ -337,7 +338,12 @@ export async function importBundle(
     // Deep copy so the caller's in-memory canvas state never aliases the row.
     projectData: JSON.parse(JSON.stringify(bundle.manifest.projectData)),
   };
-  const write = () => db.projects.put(project);
+  // The row is replaced whole. A local row with the same id may hold edits no
+  // save has pushed yet, so keep it as a version before it goes.
+  const write = async () => {
+    await keepLocalCopyBeforeOverwrite(project.id, project.projectData, 'Before opening a saved copy');
+    return db.projects.put(project);
+  };
   await (options.guardRowWrite ? options.guardRowWrite(write) : write());
   return project;
 }

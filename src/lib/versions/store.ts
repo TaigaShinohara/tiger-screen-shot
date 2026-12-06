@@ -28,6 +28,7 @@
 // below are set so the whole history of a project is a couple of megabytes.
 
 import { db } from '@/database';
+import { noteDatabaseError } from '@/lib/databaseStatus';
 import { packJson, unpackJson, type JsonEncoding } from '@/lib/compressJson';
 import { collectMediaIds } from '@/lib/account/projectBundle';
 import type { ArtboardState } from '@/types/artboard';
@@ -109,11 +110,18 @@ export async function saveVersion(
       assetIds: collectMediaIds(boards),
     };
     await db.projectVersions.put(row);
-    await thinVersions(projectId);
+    await thinVersions(projectId, [row.id]);
+    // A restore trusts "saved" to mean "there is a way back". Thinning must
+    // never take the row it was just asked to keep, but check instead of hoping.
+    if (!(await db.projectVersions.get(row.id))) {
+      console.error('The version was written and then thinned away');
+      return null;
+    }
     const { doc: _doc, ...meta } = row;
     return meta;
   } catch (error) {
     console.error('Could not save a version of this project', error);
+    noteDatabaseError(error);
     return null;
   }
 }
@@ -180,11 +188,12 @@ export async function deleteVersionsForProject(projectId: string): Promise<void>
  * mistake), one an hour for the last day (you remember roughly when), one a day
  * beyond that (you remember roughly which day).
  *
- * Named versions are never thinned. Somebody typed a name because that state
+ * Named versions are never thinned, and neither are the rows in `protectedIds`
+ * or the newest one, however far over the caps the named ones push the list. Somebody typed a name because that state
  * meant something, and a retention rule that deletes those is a retention rule
  * nobody trusts.
  */
-export async function thinVersions(projectId: string): Promise<void> {
+export async function thinVersions(projectId: string, protectedIds: string[] = []): Promise<void> {
   let rows: ProjectVersion[];
   try {
     rows = await db.projectVersions.where('projectId').equals(projectId).toArray();
@@ -196,13 +205,16 @@ export async function thinVersions(projectId: string): Promise<void> {
   const now = Date.now();
   const hour = 60 * 60 * 1000;
   const day = 24 * hour;
+  const protect = new Set(protectedIds);
+  // The newest row is what somebody just did; it is never a candidate.
+  if (rows[0]) protect.add(rows[0].id);
   const keptBuckets = new Set<string>();
   const keep: ProjectVersion[] = [];
   const drop: ProjectVersion[] = [];
 
   for (const row of rows) {
     const age = now - row.createdAt.getTime();
-    if (row.kind === 'named' || age < hour) {
+    if (row.kind === 'named' || protect.has(row.id) || age < hour) {
       keep.push(row);
       continue;
     }
@@ -227,7 +239,7 @@ export async function thinVersions(projectId: string): Promise<void> {
   for (let i = keep.length - 1; i >= 0; i -= 1) {
     if (count <= MAX_VERSIONS && total <= MAX_BYTES) break;
     const row = keep[i];
-    if (row.kind === 'named') continue;
+    if (row.kind === 'named' || protect.has(row.id)) continue;
     drop.push(row);
     count -= 1;
     total -= row.bytes;

@@ -535,7 +535,9 @@ export interface LocaleEntry {
 
 /**
  * Project-scoped config, MIRRORED onto every artboard. It belongs on Project,
- * but the four db.projects.put sites write exactly {id, name, timestamp,
+ * but every db.projects.put site (the Layout's commit and open paths, and
+ * importBundle in src/lib/account/projectBundle.ts, which is how an account or
+ * cloud copy lands) writes exactly {id, name, timestamp,
  * projectData} and bundleFromJson drops every top-level key it does not know,
  * so a Project field is destroyed by the first edit after load. This lives
  * where projectData goes instead. getLocalization() reads the first board that

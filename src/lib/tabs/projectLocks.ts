@@ -86,9 +86,17 @@ export function holdProjectLock(projectId: string, options: HoldOptions = {}): P
       .catch((error: unknown) => {
         if (timer) clearTimeout(timer);
         pending.delete(projectId);
-        // Given up on: the other window kept it. Anything else means this
-        // browser could not answer, which is treated as no lock at all.
-        resolve(!(error instanceof DOMException && error.name === 'AbortError'));
+        // Given up on: the other window kept it.
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          resolve(false);
+          return;
+        }
+        // Anything else means this browser could not answer, which is treated
+        // as no lock at all. It still has to count as held: mayWriteProject
+        // asks `held`, and a true answer that left it out would refuse every
+        // save of a project this window was told it may write.
+        if (!held.has(projectId)) held.set(projectId, () => undefined);
+        resolve(true);
       });
   });
   pending.set(projectId, answer);
