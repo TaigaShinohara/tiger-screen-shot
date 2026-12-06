@@ -4,6 +4,7 @@ import type { TauriHttpRule } from '../fixtures/tauri-runtime';
 import type { TauriHarness } from '../fixtures/tauri';
 import { FakeAppStore, playListing, playShot, type PlayListing } from '../helpers/appStore';
 import { TEST_ACCOUNT_RULES, TEST_APP, TEST_KEY, backToEditor, openGrowth, putGrowthRows, section } from '../helpers/growth';
+import { answerAgentApprovals } from '../helpers/agentApproval';
 
 // Growth for a Google Play app on the desktop build, against answers shaped
 // like Google's: a service account token, the store page read through an
@@ -399,7 +400,11 @@ test.describe('growth on Google Play', () => {
     const plan = JSON.parse(preview.text);
     expect(plan).toMatchObject({ dryRun: true, remoteChecked: false, sendsToStore: true });
     expect((await requests(page)).filter((request) => request.method === 'PATCH')).toHaveLength(before);
+    const approvals = answerAgentApprovals(page);
     const applied = await mcpCall(tauri, 'apply_store_listing_drafts', { appId: APP_ID, dryRun: false, confirmed: true, expectedPlan: plan.expectedPlan });
+    approvals.stop();
+    expect(approvals.shown).toHaveLength(1);
+    expect(approvals.shown[0]).toContain('A prepared description');
     expect(applied.isError, applied.text).toBe(false);
     expect(JSON.parse(applied.text)).toMatchObject({ sentToStore: true, applied: ['en-US:subtitle'] });
     const sent = await requests(page);

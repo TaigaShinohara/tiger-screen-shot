@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures/test';
 import type { TauriHarness } from '../fixtures/tauri';
+import { answerAgentApprovals } from '../helpers/agentApproval';
 
 let nextId = 0;
 async function call(tauri: TauriHarness, name: string, args: Record<string, unknown>, agent: boolean) {
@@ -47,7 +48,10 @@ test('built-in agent previews and pauses the open project account sync', async (
   const syncPreview = await call(tauri, 'request_project_account_sync', { projectId: project.id }, true);
   expect(syncPreview.isError, syncPreview.text).toBe(false);
   expect(JSON.parse(syncPreview.text)).toMatchObject({ dryRun: true, sendsProject: true, remoteChecked: false });
+  const denied = answerAgentApprovals(page, 'deny');
   const wrongPlan = await call(tauri, 'request_project_account_sync', { projectId: project.id, dryRun: false, confirmed: true, expectedPlan: 'wrong' }, true);
+  denied.stop();
+  expect(denied.shown).toHaveLength(1);
   expect(wrongPlan.isError).toBe(true);
   const preview = await call(tauri, 'pause_project_account_sync', { projectId: project.id }, true);
   expect(preview.isError, preview.text).toBe(false);
@@ -70,7 +74,7 @@ test('built-in agent previews and pauses the open project account sync', async (
   const after = await call(tauri, 'get_project_sync_status', {}, true);
   expect(JSON.parse(after.text).projectLinks.account).toEqual({ linked: true, autoSync: false });
   const stopped = await call(tauri, 'request_project_account_sync', { projectId: project.id }, true);
-  expect(stopped.isError).toBe(true);
+  expect(stopped.isError, stopped.text).toBe(true);
   const wrongResume = await call(tauri, 'resume_project_account_sync', { ...plan, dryRun: false, confirmed: true }, true);
   expect(wrongResume.isError).toBe(true);
   const resumePreview = await call(tauri, 'resume_project_account_sync', { projectId: project.id }, true);
