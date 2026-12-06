@@ -1,0 +1,52 @@
+# Version and security updates. Needs Dependabot enabled in the repository
+# settings (docs/CI-SETUP-CHECKLIST.md). Updates are grouped so a week brings
+# a few pull requests rather than dozens, and each one goes through ci.yml.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      radix:
+        patterns: ['@radix-ui/*']
+      tauri:
+        patterns: ['@tauri-apps/*']
+      ai-sdk:
+        patterns: ['@ai-sdk/*', 'ai']
+      minor-and-patch:
+        update-types: [minor, patch]
+    # next, react and tailwind move together with code changes: bump them by
+    # hand, in a pull request that also fixes what the new major breaks.
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      tauri:
+        patterns: ['tauri', 'tauri-*']
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Replaced by the path dependency in src-tauri/vendor/glib
+      # ([patch.crates-io] in Cargo.toml). Upgrading it is a manual job:
+      # see docs/VENDOR-GLIB.md.
+      - dependency-name: glib
+      - dependency-name: glib-sys
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ['*']
