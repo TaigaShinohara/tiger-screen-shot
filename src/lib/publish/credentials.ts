@@ -1,29 +1,21 @@
 // Where the store API keys live.
 //
-// Same shape and the same honesty as the account session store
-// (src/lib/account/store.ts) and the AI provider keys
-// (src/lib/ai/providers.ts): localStorage, unencrypted, on the user's own
-// machine, and the dialog says so out loud. There is no server to hold them
-// and no keychain API in a webview, so pretending otherwise would be worse
-// than saying it plainly.
-//
-// The key is new in this feature, so unlike the three keys in legacyStorage.ts
-// there is no pre-rename `artboard-studio.` value to migrate: plain
-// localStorage is correct here.
+// The desktop app keeps them in the operating system's keychain; the web has no
+// keychain API in a page, so there they stay in localStorage, unencrypted, on the
+// user's own machine, and the dialog says so out loud (src/lib/secretStore.ts).
+// There is no server to hold them.
 
 import { useCallback, useEffect, useState } from 'react';
+import { readSecret, subscribeSecrets, writeSecret } from '@/lib/secretStore';
 import type { AppStoreCredentials, PlayCredentials, StoreCredentials, StoreId } from './types';
-
-const STORAGE_KEY = 'open-screenshot-generator.store-credentials';
 
 let current: StoreCredentials | null = null;
 let hydrated = false;
 const listeners = new Set<() => void>();
 
 function read(): StoreCredentials {
-  if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readSecret('store-credentials');
     if (!raw) return {};
     const parsed = JSON.parse(raw) as StoreCredentials;
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -33,20 +25,21 @@ function read(): StoreCredentials {
 }
 
 function write(value: StoreCredentials): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const empty = !value.appstore && !value.playstore;
-    if (empty) window.localStorage.removeItem(STORAGE_KEY);
-    else window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    // Private mode or a full quota: the keys just will not survive a reload.
-  }
+  const empty = !value.appstore && !value.playstore;
+  // A refusal is reported by the secret store; the keys then last until the app closes.
+  void writeSecret('store-credentials', empty ? null : JSON.stringify(value));
 }
 
 function hydrate(): void {
   if (hydrated) return;
   hydrated = true;
   current = read();
+  // The keychain is read once at start-up, and another window can change it later.
+  subscribeSecrets((name) => {
+    if (name !== null && name !== 'store-credentials') return;
+    current = read();
+    listeners.forEach((fn) => fn());
+  });
 }
 
 export function getStoreCredentials(): StoreCredentials {

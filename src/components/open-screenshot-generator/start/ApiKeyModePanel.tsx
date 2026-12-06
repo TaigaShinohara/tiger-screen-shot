@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { isTauri, openExternal } from '@/lib/desktop';
+import { secretStorageKind } from '@/lib/secretStore';
 import { looksLikeVisionModel } from '@/lib/ai/freeProviders';
 import {
   AI_PROVIDERS,
@@ -411,7 +412,9 @@ export function ApiKeyModePanel({
               disabled={busy}
             />
             <Label htmlFor="agent-remember" className="text-xs font-normal text-muted-foreground">
-              Remember on this device (stored unencrypted in this browser)
+              {secretStorageKind() === 'keychain'
+                ? 'Remember on this device (kept in the system keychain)'
+                : 'Remember on this device (stored unencrypted in this browser)'}
             </Label>
           </div>
           {custom && preset?.setupUrl ? (

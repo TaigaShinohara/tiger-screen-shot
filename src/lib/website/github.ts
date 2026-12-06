@@ -33,6 +33,7 @@ import { getSession, setSession } from '@/lib/account/store';
 import { githubProvider } from '@/lib/account/providers/github';
 import { bridgeFetch } from '@/lib/account/transport';
 import { AccountCancelledError } from '@/lib/account/types';
+import { readSecret, subscribeSecrets, writeSecret } from '@/lib/secretStore';
 import { SITE_MARKER } from './render';
 import type { SiteFile } from './types';
 
@@ -73,12 +74,19 @@ interface StoredGithub {
   avatarUrl?: string;
 }
 
-const STORE_KEY = 'open-screenshot-generator.website.github';
 const listeners = new Set<() => void>();
+let listening = false;
 
 export function readWebsiteGithub(): StoredGithub | null {
+  if (!listening) {
+    listening = true;
+    // Another window signed in, or the keychain finished loading.
+    subscribeSecrets((name) => {
+      if (name === null || name === 'website-github') listeners.forEach((listener) => listener());
+    });
+  }
   try {
-    const raw = window.localStorage.getItem(STORE_KEY);
+    const raw = readSecret('website-github');
     const parsed = raw ? (JSON.parse(raw) as Partial<StoredGithub>) : null;
     return parsed?.token && parsed.login ? (parsed as StoredGithub) : null;
   } catch {
@@ -87,12 +95,8 @@ export function readWebsiteGithub(): StoredGithub | null {
 }
 
 function writeWebsiteGithub(value: StoredGithub | null): void {
-  try {
-    if (value) window.localStorage.setItem(STORE_KEY, JSON.stringify(value));
-    else window.localStorage.removeItem(STORE_KEY);
-  } catch {
-    // Private mode or a full quota: the sign-in lasts until the page reloads.
-  }
+  // A refusal is reported by the secret store; the sign-in then lasts until the app closes.
+  void writeSecret('website-github', value ? JSON.stringify(value) : null);
   listeners.forEach((listener) => listener());
 }
 

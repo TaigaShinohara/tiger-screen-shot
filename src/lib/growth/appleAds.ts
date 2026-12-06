@@ -9,8 +9,9 @@
 // carried no Access-Control-Allow-Origin on 2026-11-15), so popularity works
 // in the desktop app only, through tauri-plugin-http.
 //
-// The key is an EC P-256 pair. The private half stays on this computer, in
-// localStorage, as the store keys do (src/lib/publish/credentials.ts). The
+// The key is an EC P-256 pair. The private half stays on this computer, in the
+// system keychain in the desktop app (localStorage on the web), as the store
+// keys do (src/lib/publish/credentials.ts, src/lib/secretStore.ts). The
 // public half is pasted into Apple Ads, which answers with a client id, a
 // team id and a key id. The app can make the pair itself (generateEcKeyPair),
 // so nobody has to run OpenSSL, and the pair is kept as a draft from the
@@ -23,9 +24,9 @@
 import { useEffect, useState } from 'react';
 import { appleNow, noteAppleClock } from '@/lib/publish/appStoreConnect';
 import { createAppleAdsClientSecret } from '@/lib/publish/jwt';
+import { readSecret, subscribeSecrets, writeSecret } from '@/lib/secretStore';
 import { fetchWithStop, pause, retryAfter } from './http';
 
-const STORAGE_KEY = 'open-screenshot-generator.apple-ads';
 const TOKEN_URL = 'https://appleid.apple.com/auth/oauth2/token';
 const API_URL = 'https://api.ads.apple.com/v1';
 
@@ -63,13 +64,12 @@ export interface AppleAdsSetup {
 let current: AppleAdsSetup | null = null;
 const listeners = new Set<() => void>();
 let listening = false;
-/** False once a save to localStorage failed: then the copy in memory is the only one, and storage is not read again. */
+/** False once a save failed: then the copy in memory is the only one, and storage is not read again. */
 let storageWorks = true;
 
 function read(): AppleAdsSetup {
-  if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readSecret('apple-ads');
     const parsed = raw ? (JSON.parse(raw) as AppleAdsSetup) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
@@ -77,12 +77,12 @@ function read(): AppleAdsSetup {
   }
 }
 
-/** A key saved in another editor window arrives as a `storage` event. */
+/** A key saved in another editor window, or the keychain finishing its first read, arrives here. */
 function listenAcrossWindows(): void {
   if (listening || typeof window === 'undefined') return;
   listening = true;
-  window.addEventListener('storage', (event) => {
-    if (event.key !== STORAGE_KEY) return;
+  subscribeSecrets((name) => {
+    if (name !== null && name !== 'apple-ads') return;
     current = read();
     listeners.forEach((listener) => listener());
   });
@@ -131,13 +131,11 @@ export function setAppleAdsSetup(patch: { [K in keyof AppleAdsSetup]?: AppleAdsS
     else (next as Record<string, unknown>)[field] = value;
   }
   current = next;
-  try {
-    if (!next.key && !next.account && !next.draft) window.localStorage.removeItem(STORAGE_KEY);
-    else window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Private mode or a full quota: the key lasts until reload.
-    storageWorks = false;
-  }
+  const empty = !next.key && !next.account && !next.draft;
+  void writeSecret('apple-ads', empty ? null : JSON.stringify(next)).then((saved) => {
+    // Refused (a full quota, a keychain that said no): the key lasts until the app closes.
+    if (!saved) storageWorks = false;
+  });
   listeners.forEach((listener) => listener());
 }
 

@@ -410,6 +410,35 @@ notarize: set `APPLE_ID`, `APPLE_PASSWORD` (app-specific password), and
 `APPLE_TEAM_ID` env vars and Tauri notarizes during `tauri build`. Unsigned
 dmgs show a Gatekeeper warning and macOS 15+ makes them very hard to open.
 
+## Saved keys and tokens (system keychain)
+
+The desktop app keeps store keys (the App Store Connect `.p8` and the Google Play
+service-account JSON), Apple Ads keys, AI provider keys, sign-in tokens (including the
+Google `refresh_token`) and the Slack webhook in the operating system's keychain: the macOS
+Keychain, the Windows Credential Manager or the Linux Secret Service. `src-tauri/src/secrets.rs`
+holds the three commands (`abs_secret_get`, `abs_secret_set`, `abs_secret_delete`) over the
+`keyring` crate, and `src/lib/secretStore.ts` is the one place the page reads and writes them.
+
+- Only an editor window (`main`, `editor-*`) may use the commands; the hidden assistant
+  windows load third-party pages and get an error.
+- A Windows credential holds 2560 bytes, less than a Play service-account file, so a long
+  value is cut into pieces of 1000 characters and the header item is written last.
+- The page keeps a copy in memory so the stores stay synchronous. `SecretsGate` holds the
+  editor back (at most 10 s) until the keychain has been read.
+- **Moving old values.** Earlier versions kept these in localStorage. On the first launch that
+  reaches the keychain each value is written, read back, and only then deleted from
+  localStorage. A failure leaves the plaintext untouched and the next launch tries again; if
+  both exist, the keychain value wins and the leftover is removed.
+- **No keychain** (a Linux without a Secret Service, say): everything stays in localStorage,
+  as on the web, and a toast says so.
+- **The web version has no keychain API.** Secrets stay in localStorage, unencrypted, and the
+  key dialogs say so.
+- The collaboration room key (`cloudLinks.collabKey`) is still in IndexedDB with the project
+  link; it is not moved yet.
+- A command added to `generate_handler!` needs no other registration until the ACL manifest
+  from `claude/tauri-acl-event-seal` lands; after that, add the three names to `build.rs` and
+  the capability file as that branch's note says.
+
 ## Built-in free AI providers (desktop only)
 
 The AI agent's "Free, built in" tab exists only in the desktop app. It needs no

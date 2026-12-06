@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
-import { readWithLegacyFallback, removeWithLegacy } from '@/lib/legacyStorage';
+import { readSecret, removeSecret, writeSecret } from '@/lib/secretStore';
 import { looksLikeVisionModel } from './freeProviders';
 import { bridgeFetch, combineSignal } from './httpBridge';
 
@@ -544,8 +544,6 @@ export function createModel(args: CreateModelArgs): LanguageModel {
 
 // --- settings persistence ---------------------------------------------------
 
-const STORAGE_KEY = 'open-screenshot-generator.ai-settings';
-
 export interface AiSettings {
   provider: AiProviderId;
   keys: Partial<Record<AiProviderId, string>>;
@@ -569,9 +567,8 @@ export const EMPTY_SETTINGS: AiSettings = {
 };
 
 export function loadAiSettings(): AiSettings {
-  if (typeof window === 'undefined') return EMPTY_SETTINGS;
   try {
-    const raw = readWithLegacyFallback(STORAGE_KEY);
+    const raw = readSecret('ai-settings');
     if (!raw) return EMPTY_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AiSettings>;
     const provider =
@@ -589,13 +586,10 @@ export function loadAiSettings(): AiSettings {
   }
 }
 
+/** Kept in the system keychain on the desktop and in localStorage on the web (src/lib/secretStore.ts). */
 export function saveAiSettings(settings: AiSettings): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-  } catch {
-    // Private mode or a full quota. Keys just will not persist.
-  }
+  // A refusal is reported by the secret store; the keys then last until the app closes.
+  void writeSecret('ai-settings', JSON.stringify(settings));
 }
 
 // --- what an endpoint wants -------------------------------------------------
@@ -659,7 +653,7 @@ function clearReplyModes(): void {
 
 /** Forget every key, endpoint and endpoint verdict this machine has stored. */
 export function clearStoredKeys(): void {
-  removeWithLegacy(STORAGE_KEY);
+  void removeSecret('ai-settings');
   clearReplyModes();
 }
 

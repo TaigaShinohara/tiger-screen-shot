@@ -49,6 +49,25 @@ tiny_http = "0.12"
 # abs_webview_crash_info report (webview_crash.rs). Already in the dependency
 # tree via tauri's cookie handling, so this adds no new crate, and the crash
 # hook only exists on macOS/iOS, so other targets do not build it at all.
+# The OS keychain for store keys, API keys and sign-in tokens (secrets.rs).
+# Each desktop target names its own backend so no other one is compiled in.
+# The Secret Service backend needs libdbus-1-dev to build on Linux, which the
+# WebKitGTK development packages already pull in.
+[target.'cfg(target_os = "macos")'.dependencies.keyring]
+version = "3"
+default-features = false
+features = ["apple-native"]
+
+[target.'cfg(target_os = "windows")'.dependencies.keyring]
+version = "3"
+default-features = false
+features = ["windows-native"]
+
+[target.'cfg(target_os = "linux")'.dependencies.keyring]
+version = "3"
+default-features = false
+features = ["sync-secret-service", "crypto-rust"]
+
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 time = { version = "0.3", features = ["formatting"] }
 
