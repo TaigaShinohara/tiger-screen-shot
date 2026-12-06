@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
+import { migrateRoomKeys } from "@/lib/collab/roomKeys";
 import { toast } from "@/hooks/use-toast";
 import { secretsReady, subscribeSecretErrors } from "@/lib/secretStore";
 import { EditorChromeSkeleton } from "./EditorChromeSkeleton";
@@ -23,6 +24,8 @@ export function SecretsGate({ children }: { children: ReactNode }) {
     let alive = true;
     const timer = window.setTimeout(() => alive && setOpen(true), WAIT_MS);
     void secretsReady().then(() => alive && setOpen(true));
+    // Room keys an earlier version left in IndexedDB move to the keychain; a failure keeps them for the next start.
+    void secretsReady().then(migrateRoomKeys).catch(() => undefined);
     // Told once per kind of trouble, so a keychain that refuses every save does not bury the editor in toasts.
     let told = 0;
     const stop = subscribeSecretErrors(() => {

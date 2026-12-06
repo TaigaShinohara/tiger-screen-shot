@@ -433,8 +433,10 @@ holds the three commands (`abs_secret_get`, `abs_secret_set`, `abs_secret_delete
   as on the web, and a toast says so.
 - **The web version has no keychain API.** Secrets stay in localStorage, unencrypted, and the
   key dialogs say so.
-- The collaboration room key (`cloudLinks.collabKey`) is still in IndexedDB with the project
-  link; it is not moved yet.
+- The collaboration room key is one `collab-room-keys` secret (a map of local project id to key).
+  A key an earlier version left in `cloudLinks.collabKey` is written there, read back, and only then
+  cleared from IndexedDB; any failure keeps the old copy and the next start tries again. On the web
+  it stays in IndexedDB, and the invite dialog says it is unencrypted.
 - The three commands are listed in `build.rs` and granted in `capabilities/default.json` only, so the
   detached panel windows and the assistant windows cannot call them at all.
 

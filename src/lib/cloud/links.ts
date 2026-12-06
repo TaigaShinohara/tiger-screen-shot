@@ -15,6 +15,7 @@
 // your cloud" hints.
 
 import { db } from '@/database';
+import { forgetRoomKey, saveRoomKey } from '@/lib/collab/roomKeys';
 import type { CloudProject, CloudVisibility } from './types';
 
 export type CloudAutoSaveConsent = 'manual-save' | 'cloud-open';
@@ -58,7 +59,9 @@ export interface CloudProjectLink {
   pendingAssets: string[];
   /**
    * The room key for editing this project together, once somebody has asked for
-   * one. See src/lib/collab/links.ts.
+   * one. See src/lib/collab/links.ts. On the desktop this field is only what an
+   * older version left behind: the key lives in the keychain and is moved there
+   * on start (src/lib/collab/roomKeys.ts). Read it through `roomKeyFor`.
    *
    * It is deliberately not on the server. The key is the half of an invite that
    * never leaves the people holding the link: it encrypts the session, and a
@@ -183,11 +186,11 @@ export async function setCloudLinkSharing(
  */
 export async function setCloudLinkCollabKey(projectId: string, collabKey: string): Promise<void> {
   try {
-    const row = await db.cloudLinks.get(projectId);
-    if (!row) return;
-    await db.cloudLinks.put({ ...row, collabKey });
-  } catch (error) {
-    console.error('Could not remember the room key for this project', error);
+    if (!(await db.cloudLinks.get(projectId))) return;
+    await saveRoomKey(projectId, collabKey);
+  } catch {
+    // Not logged with the error: its text could carry the key.
+    console.error('Could not remember the room key for this project');
   }
 }
 
@@ -195,6 +198,7 @@ export async function setCloudLinkCollabKey(projectId: string, collabKey: string
 export async function deleteCloudLink(projectId: string): Promise<void> {
   try {
     await db.cloudLinks.delete(projectId);
+    await forgetRoomKey(projectId);
   } catch {
     // Already gone, or the table is unreachable. Either way there is nothing to
     // do about it and nothing depends on it.
@@ -205,7 +209,10 @@ export async function deleteCloudLink(projectId: string): Promise<void> {
 export async function deleteCloudLinkByRecord(recordId: string): Promise<void> {
   try {
     const rows = await db.cloudLinks.where('recordId').equals(recordId).toArray();
-    for (const row of rows) await db.cloudLinks.delete(row.projectId);
+    for (const row of rows) {
+      await db.cloudLinks.delete(row.projectId);
+      await forgetRoomKey(row.projectId);
+    }
   } catch {
     // as above
   }
