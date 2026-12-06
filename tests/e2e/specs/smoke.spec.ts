@@ -26,7 +26,7 @@ test.describe('editor boot', () => {
     await expect(app.dockTab('Versions')).toBeVisible();
     await expect(app.selectionTool).toBeVisible();
     await expect(app.undoButton).toBeVisible();
-    await expect(page.getByText('tiger screen shot', { exact: true })).toBeVisible();
+    await expect(page.getByText('tiger screen shot', { exact: true }).first()).toBeVisible();
     await page.getByRole('button', { name: 'About', exact: true }).click();
     const about = page.getByRole('dialog', { name: 'tiger screen shot', exact: true });
     await expect(about).toContainText('by Idrees Khan, under the MIT license.');
