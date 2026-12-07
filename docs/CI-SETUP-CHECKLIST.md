@@ -9,6 +9,23 @@ is still readable from any branch.
 
 Do the steps in order. Each is in Settings of the repository unless noted.
 
+## State on 2026-12-07
+
+Set on github.com: the `release`, `updates`, `npm` and `microsoft-store`
+environments (owner as required reviewer, `main` only, plus `v*` tags on `npm`),
+fork pull request approval for all outside contributors, SHA pinning required,
+Dependabot security updates, and a ruleset that stops `v*` tags from being
+deleted or moved. `main` already blocks force pushes and deletion.
+
+Not done:
+
+- The signing key and its password are in neither the repository's secrets nor
+  `release`. Add both to `release` before the first release (step 1).
+- `main` does not require a pull request or status checks. GitHub refuses the
+  GitHub Actions app as a bypass actor on a personal repository, and without it
+  the version commit in `desktop.yml` would be rejected.
+- The release dry run in step 7 needs the signing key first.
+
 ## 1. Signing key into the `release` environment (required, before the next release)
 
 - [ ] **Environments, New environment, `release`.**
@@ -82,6 +99,5 @@ GitHub approves per job. A dry run asks the same and **must be started from
 
 - **Admin API on the public host.** `/v1/admin/*` is reachable on `updates.openscrgen.app`; moving it behind a private address is a Caddy and workflow change (proposal in UPDATES.md).
 - **Server-side manifest check.** Re-hashing uploads and comparing each signature's version against the manifest (proposal in UPDATES.md).
-- **`microsoft-store.yml` and `npm.yml`** still print one validated version output inside a shell line or a `run` step. The value comes from `scripts/set-version.mjs`, which only emits a semver, so it is not exploitable today; move it to `env:` the next time those files are edited.
 - **Large files in history** ([REPO-HYGIENE.md](./REPO-HYGIENE.md)): needs a decision before any history rewrite.
 - **vendored glib** ([VENDOR-GLIB.md](./VENDOR-GLIB.md)): first upstream review due by 2027-03-06.

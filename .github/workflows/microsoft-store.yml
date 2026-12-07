@@ -120,7 +120,9 @@ jobs:
       # record-version job, once the Store has accepted the package.
       - name: Set the version
         if: needs.version.outputs.changed == 'true'
-        run: node scripts/set-version.mjs '${{ needs.version.outputs.version }}'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/set-version.mjs "$env:VERSION"
 
       # The same settings as the Windows leg of desktop.yml, which explains
       # each one. The updater overlay is left out: inside an MSIX the app never
@@ -206,8 +208,11 @@ jobs:
           msstore publish $msix.FullName --appId $env:PRODUCT_ID
 
       - name: Summary
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
         run: |
-          "Submitted v${{ needs.version.outputs.version }} to the Microsoft Store. Follow certification at https://partner.microsoft.com/dashboard/products/${{ vars.MSSTORE_PRODUCT_ID }}/overview" >> $env:GITHUB_STEP_SUMMARY
+          "Submitted v$env:VERSION to the Microsoft Store. Follow certification at https://partner.microsoft.com/dashboard/products/$env:PRODUCT_ID/overview" >> $env:GITHUB_STEP_SUMMARY
 
   # Commits a raised version once the Store has it. It checks out the branch as
   # it is now, not as it was when the run started, so commits pushed during
