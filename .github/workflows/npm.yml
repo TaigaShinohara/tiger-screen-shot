@@ -322,9 +322,11 @@ jobs:
         run: npm publish ./package/*.tgz --provenance --access public
 
       - name: Summary
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           {
-            echo "Published open-screenshot-generator@${{ needs.build.outputs.version }} to npm"
+            echo "Published open-screenshot-generator@${VERSION} to npm"
             echo
-            echo "    npx open-screenshot-generator@${{ needs.build.outputs.version }} doctor"
+            echo "    npx open-screenshot-generator@${VERSION} doctor"
           } >> "$GITHUB_STEP_SUMMARY"
