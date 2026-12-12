@@ -34,6 +34,18 @@ TARGETS = {
         "tablet-10": ("tablet-10", 1440, 2560),
     },
 }
+# The listing folder StoreGate reads each device from (02_images/screenshots/<store>/<slot>/<language>/). StoreGate's
+# own convention puts Dynamic Island medium iPhone sizes, which 1206 x 2622 is, in `iphone-medium`; its `iphone` folder
+# is for the large sizes. The device folder this script has always written to is left as it was.
+PACK_SLOTS = {
+    "apple": {"iphone": "iphone-medium", "ipad": "ipad"},
+    "google-play": {"android": "phone", "phone": "phone", "tablet-7": "tablet-7", "tablet-10": "tablet-10"},
+}
+# Google Play names languages differently from Apple (ja is ja-JP there). Only the languages the Taiga template ships
+# are listed: any other language stops the run before it renders, rather than guessing a code.
+PLAY_LOCALES = {"ja": "ja-JP", "en-US": "en-US"}
+MANIFEST = Path("07_submission") / "image-manifest.json"
+MAX_ORDER = 10
 
 
 def run(cmd, cwd=None, env=None, as_json=False):
@@ -111,6 +123,93 @@ def read_rendered(rendered, out_dir, locales, board_count, dimensions, available
     if any(language_counts[code] != board_count for code in locales):
         raise RuntimeError("The render manifest has an incomplete language set")
     return files
+
+
+def language_folders(store, locales):
+    """{language this run renders: folder and manifest locale StoreGate reads it under}. Apple keeps the language code;
+    Google Play uses its own, and a language without one stops the run."""
+    if store != "google-play":
+        return {code: code for code in locales}
+    missing = [code for code in locales if code not in PLAY_LOCALES]
+    if missing:
+        raise ValueError(f"No Google Play language code for {', '.join(missing)}; choose from {', '.join(PLAY_LOCALES)}")
+    return {code: PLAY_LOCALES[code] for code in locales}
+
+
+def image_order(name, language):
+    """The screenshot number the editor put in the file name, `<language>_<NN>_<board>.png`: StoreGate does not read it
+    from this name, so it is written to the manifest."""
+    match = re.fullmatch(re.escape(language) + r"_(\d{1,2})_.+\.png", name)
+    if not match or not 1 <= int(match[1]) <= MAX_ORDER:
+        raise RuntimeError(f"The screenshot number of {name} is not 1 to {MAX_ORDER}")
+    return int(match[1])
+
+
+def slot_copies(files, slot_dir, folders, width, height):
+    """[(source, destination relative to the pack, manifest entry)] for StoreGate's listing folder."""
+    copies, seen = [], set()
+    for source, entry in files:
+        folder = folders[entry["locale"]]
+        order = image_order(entry["file"], entry["locale"])
+        if (folder, order) in seen:
+            raise RuntimeError(f"Two rendered images have screenshot number {order} in {folder}")
+        seen.add((folder, order))
+        relative = slot_dir / folder / entry["file"]
+        copies.append((source, relative, {"file": relative.as_posix(), "width": width, "height": height,
+                                          "bytes": entry["bytes"], "sha256": entry["sha256"],
+                                          "locale": folder, "order": order}))
+    return copies
+
+
+def merged_manifest(path, copies, slot_dir, folders):
+    """(the manifest's current bytes or None, the manifest with these images in it). The images of this slot and these
+    languages are replaced; everything else in it is kept. A manifest that cannot be read is never overwritten."""
+    previous, manifest = None, {"images": []}
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise RuntimeError(f"The image manifest is not a regular file: {path}")
+    if path.exists():
+        previous = path.read_bytes()
+        try:
+            manifest = json.loads(previous)
+        except ValueError:
+            manifest = None
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("images"), list):
+            raise RuntimeError(f"The image manifest cannot be read and was not changed: {path}")
+    replaced = tuple(f"{(slot_dir / folder).as_posix()}/" for folder in set(folders.values()))
+    kept = [image for image in manifest["images"]
+            if not (isinstance(image, dict) and isinstance(image.get("file"), str) and image["file"].startswith(replaced))]
+    manifest = {**manifest, "images": [*kept, *(entry for _, _, entry in copies)]}
+    if "count" in manifest:
+        manifest["count"] = len(manifest["images"])
+    return previous, manifest
+
+
+def write_manifest(path, previous, manifest):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if previous is not None:
+        backup = path.with_name(f"{path.name}.{hashlib.sha256(previous).hexdigest()[:12]}.bak")
+        if not backup.exists():
+            backup.write_bytes(previous)
+    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        temporary.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def stage_slot_dir(existing, staged, copies, folders):
+    """Build the listing folder: the language folders already in it (other languages, or pictures StoreGate imported)
+    are kept as they are, and the languages of this run are replaced."""
+    staged.mkdir(parents=True, exist_ok=True)
+    if existing.is_dir() and not existing.is_symlink():
+        for child in existing.iterdir():
+            if child.is_dir() and not child.is_symlink() and child.name not in set(folders.values()):
+                shutil.copytree(child, staged / child.name, symlinks=True)
+    for source, relative, _ in copies:
+        target = staged / Path(*relative.parts[-2:])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
 
 
 @contextmanager
@@ -206,6 +305,11 @@ def main(argv=None):
     pack_root = Path(args.pack_root or defaults["storePack"]["root"]).expanduser().resolve()
     pack_dir = pack_root / args.app_slug / args.version
     relative_images = Path("02_images") / "screenshots" / args.store / device
+    slot_dir = Path("02_images") / "screenshots" / args.store / PACK_SLOTS[args.store][device]
+    try:
+        folders = language_folders(args.store, locales)
+    except ValueError as error:
+        ap.error(str(error))
 
     env = {**os.environ, "OSG_EDITOR_DIR": str(editor_dir)}
     env.pop("OSG_EDITOR_URL", None)
@@ -236,7 +340,10 @@ def main(argv=None):
             raise RuntimeError(f"The template has languages {available}, but this run requested {locales}")
         rendered = run(osg + ["render", *common], cwd=work, env=env, as_json=True)
         files = read_rendered(rendered, out_dir, locales, len(project["projectData"]), (width, height), available)
+        copies = slot_copies(files, slot_dir, folders, width, height)
         with pack_lock(pack_dir):
+            # Read the manifest before anything is replaced: one that cannot be read stops the run with the pack untouched.
+            previous, manifest = merged_manifest(pack_dir / MANIFEST, copies, slot_dir, folders)
             with tempfile.TemporaryDirectory(prefix=".osg-stage-", dir=pack_dir.parent) as stage_name:
                 stage_root = Path(stage_name)
                 stage_pack = stage_root / args.version
@@ -261,10 +368,20 @@ def main(argv=None):
                            "template": template, "templateSha256": hashlib.sha256(template_bytes).hexdigest(),
                            "files": [entry for _, entry in files], "verify": verified}
                 (staged_images / "osg.manifest.json").write_text(json.dumps(receipt, indent=2) + "\n")
+                # The same pictures again, in the folder and language layout StoreGate reads.
+                same_folder = slot_dir == relative_images
+                staged_slot = staged_images if same_folder else stage_pack / slot_dir
+                if not same_folder and staged_slot.exists():
+                    shutil.rmtree(staged_slot)
+                stage_slot_dir(pack_dir / slot_dir, staged_slot, copies, folders)
                 if args.validate:
                     run([sys.executable, str(validator), str(stage_pack)], cwd=work, env=env)
+                if not same_folder:
+                    replace_directory(staged_slot, pack_dir / slot_dir)
                 replace_directory(staged_images, pack_dir / relative_images)
+                write_manifest(pack_dir / MANIFEST, previous, manifest)
         print(f"Placed {len(files)} verified PNG(s) into {pack_dir / relative_images}")
+        print(f"Listed {len(copies)} in {pack_dir / MANIFEST} under {slot_dir}")
     return 0
 
 
