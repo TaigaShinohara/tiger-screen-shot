@@ -87,6 +87,41 @@ versions stay in place. Failed rendering or validation keeps the existing
 image directory. Runs that publish to the same app/version hold a lock while
 checking and replacing its images.
 
+### The listing StoreGate reads
+
+The same PNGs are also copied into the folder and language layout StoreGate
+reads, and listed in `07_submission/image-manifest.json`:
+
+```
+02_images/screenshots/<store>/<slot>/<language>/<file>.png
+```
+
+| Store | Device | Slot | Language folder |
+| --- | --- | --- | --- |
+| `apple` | `iphone` | `iphone-medium` | the language code, such as `ja`, `en-US` |
+| `apple` | `ipad` | `ipad` | the language code |
+| `google-play` | `android`, `phone` | `phone` | Google Play's code: `ja` is `ja-JP`, `en-US` stays |
+| `google-play` | `tablet-7`, `tablet-10` | the same name | Google Play's code |
+
+- 1206 x 2622 is a Dynamic Island medium size, so StoreGate's convention puts it
+  in `iphone-medium`. StoreGate's `iphone` folder is for the large sizes, which
+  this script does not produce. The old `apple/iphone/` device folder is still
+  written, but StoreGate does not read it because the manifest does not list it.
+- Each manifest entry has `file`, `width`, `height`, `bytes`, `sha256`, `locale`
+  and `order`. The order is the number the editor puts in the file name
+  (`ja_01_...`), 1 to 10 and unique within a language.
+- An existing manifest is read first and kept. Only the entries of this slot and
+  these languages are replaced, other entries and other keys stay, and the old
+  file is saved beside it as `image-manifest.json.<hash>.bak`. A manifest that
+  cannot be read stops the run before anything is replaced.
+- Other language folders in the same slot, such as pictures StoreGate imported,
+  are left as they are.
+- A language with no Google Play code stops the run before it renders. Only `ja`
+  and `en-US` are mapped, in `PLAY_LOCALES` in `render_to_pack.py`.
+- The listing folder is replaced before the device folder, and the manifest is
+  written last. If a run stops in between, the new pictures can be in place
+  without being listed. StoreGate ignores unlisted files, so run it again.
+
 With `--validate`, the script also runs the configured `validate_pack.py` on a
 staged copy of the entire pack before replacing images. A missing validator or
 a failing pack check stops the run. Prepare any other files that validator

@@ -177,6 +177,87 @@ class PackTests(unittest.TestCase):
             pack.replace_directory(staged, output)
         self.assertEqual((output / "old.png").read_bytes(), b"old")
 
+    def pack_dir(self, version="1.0"):
+        return self.root / "packs/example" / version
+
+    def manifest(self, version="1.0"):
+        return json.loads((self.pack_dir(version) / "07_submission/image-manifest.json").read_text())
+
+    def test_apple_iphone_is_listed_in_the_medium_folder_and_the_device_folder_is_kept(self):
+        self.assertEqual(self.invoke(), 0)
+        pack_dir = self.pack_dir()
+        self.assertEqual(len(list(self.output().glob("*.png"))), 4)
+        self.assertTrue((self.output() / "osg.manifest.json").is_file())
+        images = self.manifest()["images"]
+        self.assertEqual([(image["locale"], image["order"]) for image in images],
+                         [("ja", 1), ("ja", 2), ("en-US", 1), ("en-US", 2)])
+        for image in images:
+            self.assertEqual(Path(image["file"]).parts[:5], ("02_images", "screenshots", "apple", "iphone-medium", image["locale"]))
+            data = (pack_dir / image["file"]).read_bytes()
+            self.assertEqual((image["width"], image["height"], image["bytes"]), (1206, 2622, len(data)))
+            self.assertEqual(image["sha256"], __import__("hashlib").sha256(data).hexdigest())
+        self.assertFalse((pack_dir / "02_images/screenshots/apple/iphone-medium/osg.manifest.json").exists())
+
+    def test_manifest_keeps_other_entries_and_replaces_only_this_slot_and_these_languages(self):
+        manifest = self.pack_dir() / "07_submission/image-manifest.json"
+        manifest.parent.mkdir(parents=True)
+        other = {"file": "02_images/screenshots/apple/ipad/ja/shot-01.png", "locale": "ja", "order": 1}
+        stale = {"file": "02_images/screenshots/apple/iphone-medium/ja/ja_09_Old.png", "locale": "ja", "order": 9}
+        manifest.write_text(json.dumps({"images": [other, stale], "count": 2, "note": "kept"}))
+        imported = self.pack_dir() / "02_images/screenshots/apple/iphone-medium/fr-FR"
+        imported.mkdir(parents=True)
+        (imported / "shot-01.png").write_bytes(b"imported")
+        self.assertEqual(self.invoke(), 0)
+        written = self.manifest()
+        self.assertEqual(written["note"], "kept")
+        self.assertEqual(written["count"], 5)
+        self.assertIn(other, written["images"])
+        self.assertNotIn(stale, written["images"])
+        self.assertEqual((imported / "shot-01.png").read_bytes(), b"imported")
+        self.assertEqual(len(list(manifest.parent.glob("image-manifest.json.*.bak"))), 1)
+        self.assertEqual(self.invoke(), 0)
+        self.assertEqual(self.manifest()["count"], 5)
+
+    def test_google_play_uses_its_language_codes_and_keeps_other_languages_in_the_same_folder(self):
+        folder = self.pack_dir() / "02_images/screenshots/google-play/tablet-10/fr-FR"
+        folder.mkdir(parents=True)
+        (folder / "shot-01.png").write_bytes(b"imported")
+        self.assertEqual(self.invoke("--store", "google-play", "--device", "tablet-10"), 0)
+        images = self.manifest()["images"]
+        self.assertEqual({image["locale"] for image in images}, {"ja-JP", "en-US"})
+        self.assertTrue(all(image["file"].startswith("02_images/screenshots/google-play/tablet-10/") for image in images))
+        self.assertTrue((self.pack_dir() / images[0]["file"]).is_file())
+        self.assertEqual((folder / "shot-01.png").read_bytes(), b"imported")
+        device = self.output(store="google-play", device="tablet-10")
+        self.assertTrue((device / "osg.manifest.json").is_file())
+        self.assertEqual(len(list(device.glob("*.png"))), 4)
+
+    def test_a_language_without_a_google_play_code_stops_before_rendering(self):
+        with self.assertRaises(SystemExit):
+            self.invoke("--store", "google-play", "--locales", "ja,fr-FR")
+        self.assertEqual(self.commands, [])
+
+    def test_an_unreadable_manifest_stops_the_run_with_the_pack_untouched(self):
+        manifest = self.pack_dir() / "07_submission/image-manifest.json"
+        manifest.parent.mkdir(parents=True)
+        for text in ("{", json.dumps({"images": "x"}), json.dumps([])):
+            manifest.write_text(text)
+            with self.assertRaises(RuntimeError):
+                self.invoke()
+            self.assertEqual(manifest.read_text(), text)
+            self.assertFalse(self.output().exists())
+            self.assertFalse((self.pack_dir() / "02_images/screenshots/apple/iphone-medium").exists())
+
+    def test_screenshot_numbers_come_from_the_file_name_and_must_be_one_to_ten_and_unique(self):
+        self.assertEqual(pack.image_order("ja_03_Hero_iPhone_1206x2622.png", "ja"), 3)
+        for name in ("ja_Hero.png", "ja_00_Hero.png", "ja_11_Hero.png", "en-US_01_Hero.png", "ja_01.png"):
+            with self.assertRaises(RuntimeError):
+                pack.image_order(name, "ja")
+        entry = {"file": "ja_01_Hero.png", "locale": "ja", "bytes": 1, "sha256": "a" * 64}
+        twin = {**entry, "file": "ja_01_Other.png"}
+        with self.assertRaises(RuntimeError):
+            pack.slot_copies([(Path("a"), entry), (Path("b"), twin)], Path("02_images/x"), {"ja": "ja"}, 1, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
