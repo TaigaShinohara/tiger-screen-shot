@@ -43,6 +43,7 @@ class PackTests(unittest.TestCase):
         self.workdirs = []
         self.failure = None
         self.render_mode = None
+        self.project = None
 
     def fake_run(self, cmd, cwd=None, env=None, as_json=False):
         self.commands.append(cmd)
@@ -59,7 +60,7 @@ class PackTests(unittest.TestCase):
             snapshot = Path(config["templatesDir"]) / f"{config['template']}.json"
             self.assertEqual(snapshot.read_bytes(), (self.catalog / snapshot.name).read_bytes())
             self.assertNotEqual(snapshot.parent, self.catalog)
-            project = {"projectData": [{"localization": {"baseLocale": "ja", "locales": [{"code": "en-US"}]}}] * 2}
+            project = self.project or {"projectData": [{"localization": {"baseLocale": "ja", "locales": [{"code": "en-US"}]}}] * 2}
             Path(config["project"]).write_text(json.dumps(project))
             old = Path(cwd) / "z-old"
             old.mkdir()
@@ -257,6 +258,47 @@ class PackTests(unittest.TestCase):
         twin = {**entry, "file": "ja_01_Other.png"}
         with self.assertRaises(RuntimeError):
             pack.slot_copies([(Path("a"), entry), (Path("b"), twin)], Path("02_images/x"), {"ja": "ja"}, 1, 2)
+
+
+    def project_with_text(self):
+        localization = {"baseLocale": "ja", "locales": [{"code": "en-US"}]}
+        first = {"localization": localization, "elements": [
+            {"id": "h1", "type": "text", "content": "こんにちは", "fontFamily": "Noto Sans JP"},
+            {"id": "h2", "type": "text", "content": "ふたつ目", "fontFamily": "Noto Sans JP"},
+            {"id": "badge", "type": "text", "content": "新", "fontFamily": "Noto Sans JP"},
+            {"id": "shape", "type": "shape"}],
+            "localized": {"en-US": {"h1": {"content": "Hello", "fontFamily": "Inter"}, "badge": {"hidden": True}}}}
+        second = {"localization": localization, "elements": [
+            {"id": "t", "type": "text", "content": "最後", "fontFamily": "Noto Sans JP"}]}
+        return {"projectData": [first, second]}
+
+    def test_each_manifest_entry_carries_the_text_and_font_of_its_board_in_its_language(self):
+        self.project = self.project_with_text()
+        self.assertEqual(self.invoke(), 0)
+        entries = {(image["locale"], image["order"]): image["osg"] for image in self.manifest()["images"]}
+        self.assertEqual(entries["ja", 1], {"board": 1, "baseLocale": "ja", "language": "ja", "texts": [
+            {"id": "h1", "text": "こんにちは", "fontFamily": "Noto Sans JP"},
+            {"id": "h2", "text": "ふたつ目", "fontFamily": "Noto Sans JP"},
+            {"id": "badge", "text": "新", "fontFamily": "Noto Sans JP"}]})
+        self.assertEqual(entries["en-US", 1]["texts"], [
+            {"id": "h1", "text": "Hello", "fontFamily": "Inter", "inherited": False},
+            {"id": "h2", "text": "ふたつ目", "fontFamily": "Noto Sans JP", "inherited": True}])
+        self.assertEqual(entries["en-US", 2]["texts"], [
+            {"id": "t", "text": "最後", "fontFamily": "Noto Sans JP", "inherited": True}])
+        self.assertEqual(entries["ja", 2]["board"], 2)
+
+    def test_a_board_without_text_has_an_empty_list_and_google_play_keeps_the_editor_language(self):
+        self.assertEqual(self.invoke("--store", "google-play", "--device", "phone"), 0)
+        for image in self.manifest()["images"]:
+            self.assertEqual(image["osg"]["texts"], [])
+            self.assertEqual(image["osg"]["language"], {"ja-JP": "ja", "en-US": "en-US"}[image["locale"]])
+
+    def test_a_screenshot_number_beyond_the_boards_stops_the_run(self):
+        entry = {"file": "ja_03_Hero.png", "locale": "ja", "bytes": 1, "sha256": "a" * 64}
+        with self.assertRaises(RuntimeError):
+            pack.slot_copies([(Path("a"), entry)], Path("02_images/x"), {"ja": "ja"}, 1, 2, [{}, {}], "ja")
+        self.assertEqual(pack.board_texts({"elements": ["x", {"type": "text", "id": "a", "content": "b"}]}, "ja", "ja"),
+                         [{"id": "a", "text": "b", "fontFamily": ""}])
 
 
 if __name__ == "__main__":
