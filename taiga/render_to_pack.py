@@ -145,8 +145,35 @@ def image_order(name, language):
     return int(match[1])
 
 
-def slot_copies(files, slot_dir, folders, width, height):
-    """[(source, destination relative to the pack, manifest entry)] for StoreGate's listing folder."""
+def board_texts(board, locale, base_locale):
+    """The text on one board in one language, as the project declares it: [{id, text, fontFamily}], plus `inherited`
+    for a language other than the base one (true when that language has no text of its own for the element, so it
+    shows the base language's text). An element hidden in that language is left out. The editor may swap in another
+    font by script at render time (a language's autoFont), so fontFamily is the declared font, not a measured one."""
+    overrides = {}
+    if locale != base_locale:
+        overrides = (board.get("localized") or {}).get(locale) or {}
+    texts = []
+    for element in board.get("elements") or []:
+        if not isinstance(element, dict) or element.get("type") != "text":
+            continue
+        override = overrides.get(element.get("id")) or {}
+        if override.get("hidden") is True:
+            continue
+        own = isinstance(override.get("content"), str)
+        font = override.get("fontFamily") if isinstance(override.get("fontFamily"), str) and override["fontFamily"] else element.get("fontFamily", "")
+        item = {"id": element.get("id"), "text": override["content"] if own else element.get("content", ""),
+                "fontFamily": font}
+        if locale != base_locale:
+            item["inherited"] = not own
+        texts.append(item)
+    return texts
+
+
+def slot_copies(files, slot_dir, folders, width, height, boards=None, base_locale=None):
+    """[(source, destination relative to the pack, manifest entry)] for StoreGate's listing folder. With the project's
+    boards, each entry also carries `osg`: the board number and the text on it in that language (the screenshot number
+    is the board's place in the project)."""
     copies, seen = [], set()
     for source, entry in files:
         folder = folders[entry["locale"]]
@@ -155,9 +182,14 @@ def slot_copies(files, slot_dir, folders, width, height):
             raise RuntimeError(f"Two rendered images have screenshot number {order} in {folder}")
         seen.add((folder, order))
         relative = slot_dir / folder / entry["file"]
-        copies.append((source, relative, {"file": relative.as_posix(), "width": width, "height": height,
-                                          "bytes": entry["bytes"], "sha256": entry["sha256"],
-                                          "locale": folder, "order": order}))
+        item = {"file": relative.as_posix(), "width": width, "height": height,
+                "bytes": entry["bytes"], "sha256": entry["sha256"], "locale": folder, "order": order}
+        if boards is not None:
+            if order > len(boards):
+                raise RuntimeError(f"{entry['file']} has no board {order} in the project")
+            item["osg"] = {"board": order, "baseLocale": base_locale, "language": entry["locale"],
+                           "texts": board_texts(boards[order - 1], entry["locale"], base_locale)}
+        copies.append((source, relative, item))
     return copies
 
 
@@ -340,7 +372,8 @@ def main(argv=None):
             raise RuntimeError(f"The template has languages {available}, but this run requested {locales}")
         rendered = run(osg + ["render", *common], cwd=work, env=env, as_json=True)
         files = read_rendered(rendered, out_dir, locales, len(project["projectData"]), (width, height), available)
-        copies = slot_copies(files, slot_dir, folders, width, height)
+        copies = slot_copies(files, slot_dir, folders, width, height, project["projectData"],
+                             available[0] if available else defaults["baseLocale"])
         with pack_lock(pack_dir):
             # Read the manifest before anything is replaced: one that cannot be read stops the run with the pack untouched.
             previous, manifest = merged_manifest(pack_dir / MANIFEST, copies, slot_dir, folders)

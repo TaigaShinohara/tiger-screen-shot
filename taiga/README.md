@@ -110,6 +110,7 @@ reads, and listed in `07_submission/image-manifest.json`:
 - Each manifest entry has `file`, `width`, `height`, `bytes`, `sha256`, `locale`
   and `order`. The order is the number the editor puts in the file name
   (`ja_01_...`), 1 to 10 and unique within a language.
+- Each entry also has `osg`: `board` (the board's place in the project), `baseLocale` and `language` (the editor's language code, which differs from `locale` on Google Play), and `texts`, the text on that board in that language as `{id, text, fontFamily}`. A language other than the base one also gets `inherited`: true when it has no text of its own for that element and shows the base language's text. An element hidden in a language is left out. `fontFamily` is the font the project declares; the editor can swap in another font by script when it renders, so it is not a measured font. StoreGate reads entries by name and ignores `osg`, so it is there for checks on untranslated text and on fonts that lack a language's characters, not for any check that exists yet.
 - An existing manifest is read first and kept. Only the entries of this slot and
   these languages are replaced, other entries and other keys stay, and the old
   file is saved beside it as `image-manifest.json.<hash>.bak`. A manifest that
